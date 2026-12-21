@@ -1,0 +1,100 @@
+import { db, sql, type Db } from "@/lib/db";
+import type { Ctx } from "@/server/context";
+import { likePattern } from "./common";
+
+/** Search across tickets, trucks (current or previous unit numbers), customers and payees in the active company. */
+export interface SearchResult {
+  type: "Workslips" | "Trucks" | "Customers" | "Drivers" | "Brokers";
+  id: string;
+  title: string;
+  detail: string;
+  href: string;
+}
+
+export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<SearchResult[]> {
+  const term = q.trim();
+  const pattern = likePattern(term);
+  if (!pattern || term.length < 1) return [];
+  const [workslips, trucks, customers, drivers, brokers] = await Promise.all([
+    tx.many<{
+      id: string;
+      number: string;
+      ticket_number: string | null;
+      service_date: string | null;
+      unit_number: string | null;
+      customer: string | null;
+    }>(sql`
+      SELECT w.id, w.number, r.ticket_number, r.service_date, r.unit_number, c.name AS customer
+      FROM workslip w JOIN workslip_revision r ON r.workslip_id = w.id AND r.revision_no = w.current_revision_no
+      LEFT JOIN customer c ON c.id = r.customer_id
+      WHERE w.company_id = ${ctx.companyId} AND (w.number ILIKE ${pattern} OR r.ticket_number ILIKE ${pattern})
+      ORDER BY r.service_date DESC NULLS LAST LIMIT 6`),
+    tx.many<{ id: string; unit_number: string; matched: string; fleet: string; status: string }>(sql`
+      SELECT DISTINCT ON (t.id) t.id,
+        (SELECT n2.unit_number FROM truck_unit_number n2 WHERE n2.truck_id = t.id ORDER BY n2.valid_to IS NULL DESC, n2.valid_from DESC LIMIT 1) AS unit_number,
+        n.unit_number AS matched, coalesce(b.display_name, 'My trucks') AS fleet, t.status
+      FROM truck t JOIN truck_unit_number n ON n.truck_id = t.id LEFT JOIN broker b ON b.id = t.broker_id
+      WHERE t.company_id = ${ctx.companyId}
+        AND (n.unit_key = normalize_unit_key(${term}) OR n.unit_number ILIKE ${pattern} OR t.plate ILIKE ${pattern})
+      ORDER BY t.id, (n.unit_key = normalize_unit_key(${term})) DESC LIMIT 6`),
+    tx.many<{ id: string; name: string; city: string | null }>(sql`
+      SELECT id, name, city FROM customer WHERE company_id = ${ctx.companyId} AND (name ILIKE ${pattern} OR legal_name ILIKE ${pattern})
+      ORDER BY name LIMIT 5`),
+    tx.many<{ id: string; name: string; status: string }>(sql`
+      SELECT id, display_name AS name, status FROM driver WHERE company_id = ${ctx.companyId}
+        AND (display_name ILIKE ${pattern} OR legal_name ILIKE ${pattern}) ORDER BY display_name LIMIT 5`),
+    tx.many<{ id: string; name: string; status: string }>(sql`
+      SELECT id, display_name AS name, status FROM broker WHERE company_id = ${ctx.companyId}
+        AND (display_name ILIKE ${pattern} OR legal_name ILIKE ${pattern}) ORDER BY display_name LIMIT 5`),
+  ]);
+  return [
+    ...workslips.map((w) => ({
+      type: "Workslips" as const,
+      id: w.id,
+      title: w.number,
+      detail: [
+        w.service_date,
+        w.ticket_number ? `Ticket ${w.ticket_number}` : null,
+        w.unit_number ? `Truck ${w.unit_number}` : null,
+        w.customer,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      href: `/workslips/${w.id}`,
+    })),
+    ...trucks.map((t) => ({
+      type: "Trucks" as const,
+      id: t.id,
+      title: `Truck ${t.unit_number}`,
+      detail: [
+        t.fleet,
+        t.matched !== t.unit_number ? `previously ${t.matched}` : null,
+        t.status === "archived" ? "Archived" : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      href: `/fleet/${t.id}`,
+    })),
+    ...customers.map((c) => ({
+      type: "Customers" as const,
+      id: c.id,
+      title: c.name,
+      detail: c.city ?? "Customer",
+      href: `/customers/${c.id}`,
+    })),
+    ...drivers.map((d) => ({
+      type: "Drivers" as const,
+      id: d.id,
+      title: d.name,
+      detail: d.status === "archived" ? "Driver · Archived" : "Driver",
+      href: `/drivers/${d.id}`,
+    })),
+    ...brokers.map((b) => ({
+      type: "Brokers" as const,
+      id: b.id,
+      title: b.name,
+      detail: b.status === "archived" ? "Broker · Archived" : "Broker",
+      href: `/brokers/${b.id}`,
+    })),
+  ];
+}

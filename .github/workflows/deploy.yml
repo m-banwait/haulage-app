@@ -1,0 +1,152 @@
+# Manual deployment to AWS (ECS Fargate in ca-central-1).
+#
+# NOTE: No remote repository exists yet. This workflow has never been run,
+# and nothing has been created in AWS. See infra/README.md before first use.
+#
+# Credentials: GitHub OIDC -> short-lived STS credentials for the role in the
+# AWS_DEPLOY_ROLE_ARN variable (set it per GitHub environment; the Terraform
+# deploy role only trusts jobs running in the matching environment). No AWS
+# access keys are stored in GitHub.
+#
+# Order: build + push image -> run the migration task once -> update the web
+# service. If the migration fails, the web service is not touched.
+#
+# Production gate: create a GitHub environment named "production" with
+# required reviewers; this job then waits for manual approval.
+
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ca-central-1
+
+jobs:
+  deploy:
+    name: Deploy to ${{ inputs.environment }}
+    # Production deploys only from the main branch.
+    if: inputs.environment == 'staging' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.environment }}
+    env:
+      PREFIX: haulage-${{ inputs.environment }}
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Check configuration
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::error::Set the AWS_DEPLOY_ROLE_ARN variable for the '${{ inputs.environment }}' environment (Terraform output deploy_role_arn)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Configure AWS credentials (OIDC, short-lived)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: haulage-deploy-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          REPO="$PREFIX-web"
+          IMAGE="$REGISTRY/$REPO:$IMAGE_TAG"
+          if aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "Image $IMAGE already exists (tags are immutable); reusing it."
+          else
+            docker build --pull -t "$IMAGE" .
+            docker push "$IMAGE"
+          fi
+          echo "image=$IMAGE" >> "$GITHUB_OUTPUT"
+
+      - name: Run database migration (once per release)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          CLUSTER="$PREFIX"
+          SERVICE="$PREFIX-web"
+
+          # New revision of the migration task definition with the new image.
+          aws ecs describe-task-definition --task-definition "$PREFIX-migrate" --query taskDefinition > migrate-td.json
+          jq --arg IMG "$IMAGE" '.containerDefinitions[0].image = $IMG
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)' migrate-td.json > migrate-td-new.json
+          TD_ARN=$(aws ecs register-task-definition --cli-input-json file://migrate-td-new.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+
+          # Same private subnets and security group as the web service.
+          NETCFG=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+
+          TASK_ARN=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition "$TD_ARN" --network-configuration "$NETCFG" \
+            --started-by "gh-$GITHUB_RUN_ID" --query 'tasks[0].taskArn' --output text)
+          if [ -z "$TASK_ARN" ] || [ "$TASK_ARN" = "None" ]; then
+            echo "::error::Migration task could not be started."
+            exit 1
+          fi
+          echo "Migration task: $TASK_ARN"
+
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+
+          aws logs get-log-events --log-group-name "/ecs/$PREFIX/migrate" \
+            --log-stream-name "migrate/migrate/${TASK_ARN##*/}" \
+            --query 'events[].message' --output text || true
+
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::Migration failed (exit code $EXIT_CODE). The web service was NOT updated."
+            exit 1
+          fi
+
+      - name: Fetch current web task definition
+        run: aws ecs describe-task-definition --task-definition "$PREFIX-web" --query taskDefinition > web-td.json
+
+      - name: Render web task definition with the new image
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: web-td.json
+          container-name: web
+          image: ${{ steps.image.outputs.image }}
+
+      - name: Update the web service and wait until stable
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          cluster: haulage-${{ inputs.environment }}
+          service: haulage-${{ inputs.environment }}-web
+          wait-for-service-stability: true
+          wait-for-minutes: 20

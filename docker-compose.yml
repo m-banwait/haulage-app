@@ -1,0 +1,117 @@
+# Local setup for the haulage app. Everything runs on this computer only.
+#
+#   Start (or update) the app:   docker compose up -d --build
+#   Open:                        http://localhost:3000
+#   Stop (keeps your data):      docker compose stop
+#   Back up (database + files):  docker compose run --rm backup
+#   Reset ONLY the demo company: docker compose run --rm reset-demo
+#
+# Data lives in the Docker volumes "haulage_pgdata" (database) and "haulage_files" (attachments).
+# They survive stops, restarts and reboots. `docker compose down -v` deletes them (all companies!).
+
+name: haulage
+
+services:
+  db:
+    image: postgres:18.7-alpine3.25
+    environment:
+      POSTGRES_USER: haulage
+      POSTGRES_PASSWORD: haulage-local-only
+      POSTGRES_DB: haulage
+      TZ: UTC
+    ports:
+      # Only reachable from this computer. Used by developer tools and automated tests.
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U haulage -d haulage"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  # Applies database changes and loads the demo company if it is missing. Runs once per start.
+  migrate:
+    build: .
+    image: haulage-app:local
+    command: ["sh", "-c", "npm run db:migrate && npm run db:seed-demo"]
+    environment: &app-env
+      DATABASE_URL: postgres://haulage:haulage-local-only@db:5432/haulage
+      BETTER_AUTH_SECRET: local-docker-secret-not-for-production-7f3c9a
+      BETTER_AUTH_URL: http://localhost:3000
+      FILE_STORAGE_DIR: /data/files
+      MAX_UPLOAD_MB: "15"
+      # Shows the demo sign-in on the sign-in page. Remove this line once you only use your real company.
+      SHOW_DEMO_LOGIN: "true"
+    volumes:
+      - files:/data/files
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    image: haulage-app:local
+    command: ["npm", "start"]
+    environment: *app-env
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - files:/data/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    restart: unless-stopped
+
+  # docker compose run --rm backup  -> writes two files to the backups folder, named with the date and
+  # time (UTC): haulage-YYYYMMDD-HHMMSS.dump (database) and haulage-YYYYMMDD-HHMMSS-files.tar.gz
+  # (attached photos and PDFs). Keep the pair together.
+  backup:
+    image: postgres:18.7-alpine3.25
+    profiles: ["tools"]
+    environment:
+      PGPASSWORD: haulage-local-only
+    volumes:
+      - ./backups:/backups
+      - files:/files:ro
+    command:
+      - sh
+      - -c
+      - >-
+        t=$$(date +%Y%m%d-%H%M%S) &&
+        pg_dump -h db -U haulage -Fc -f "/backups/haulage-$$t.dump" haulage &&
+        tar -czf "/backups/haulage-$$t-files.tar.gz" -C /files . &&
+        echo "Backup saved: backups/haulage-$$t.dump and backups/haulage-$$t-files.tar.gz"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # docker compose run --rm reset-demo  -> reloads only "Ridgeline Haulage (Demo) Ltd."
+  reset-demo:
+    image: haulage-app:local
+    profiles: ["tools"]
+    command: ["npm", "run", "db:reset-demo"]
+    environment: *app-env
+    volumes:
+      - files:/data/files
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  files:

@@ -1,0 +1,140 @@
+# Continuous integration: tests, production build, container build and
+# offline Terraform validation. Needs no AWS account or credentials.
+#
+# NOTE: No remote repository exists yet. This workflow has never been run.
+
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18.7-alpine3.25
+        env:
+          POSTGRES_USER: haulage
+          POSTGRES_PASSWORD: haulage-local-only
+          POSTGRES_DB: haulage_test
+          TZ: UTC
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U haulage -d haulage_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm run test:unit
+
+      - name: Create end-to-end test database
+        env:
+          PGPASSWORD: haulage-local-only
+        run: psql -h localhost -U haulage -d haulage_test -v ON_ERROR_STOP=1 -c "CREATE DATABASE haulage_e2e"
+
+      - name: Integration tests (PostgreSQL 18)
+        env:
+          TEST_DATABASE_URL: postgres://haulage:haulage-local-only@localhost:5432/haulage_test
+        run: npm run test:integration
+
+      - name: Production build
+        run: npm run build
+
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests (Playwright)
+        env:
+          E2E_DATABASE_URL: postgres://haulage:haulage-local-only@localhost:5432/haulage_e2e
+          BETTER_AUTH_SECRET: ci-only-secret-0123456789abcdef
+        run: npm run e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 14
+
+  docker:
+    name: Container image build (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          tags: haulage-app:ci-${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  terraform:
+    name: Terraform validate (offline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: infra/terraform
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+
+      - name: Format check
+        run: terraform fmt -check -recursive
+
+      - name: Validate staging
+        working-directory: infra/terraform/envs/staging
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate
+
+      - name: Validate production
+        working-directory: infra/terraform/envs/production
+        run: |
+          terraform init -backend=false -input=false
+          terraform validate

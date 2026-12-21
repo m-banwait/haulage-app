@@ -1,0 +1,120 @@
+import {
+  BarChart3,
+  ClipboardList,
+  Contact,
+  Handshake,
+  LayoutDashboard,
+  Receipt,
+  Settings,
+  Truck,
+  Users,
+} from "lucide-react";
+import Link from "next/link";
+import type { ReactNode } from "react";
+import { db, sql } from "@/lib/db";
+import { signOutAction } from "@/app/actions/session";
+import {
+  CompanySwitcher,
+  NavLink,
+  SearchBox,
+  ShellFrame,
+  ThemeSwitch,
+  UserMenu,
+} from "@/components/shell-client";
+import { can } from "@/server/context";
+import { ctxFromViewer, requireViewer } from "@/server/session";
+
+export default async function AppLayout({ children }: { children: ReactNode }) {
+  const viewer = await requireViewer();
+  const ctx = ctxFromViewer(viewer);
+  const reviewCount =
+    ctx && can(ctx, "workslip.review")
+      ? (
+          await db().one<{ n: number }>(
+            sql`SELECT count(*)::int AS n FROM workslip WHERE company_id = ${ctx.companyId} AND status = 'in_review'`,
+          )
+        ).n
+      : 0;
+
+  const sidebar = (
+    <>
+      <Link href="/" className="brand" aria-label="Haulage — Overview">
+        <span className="brand-mark" aria-hidden>
+          <Truck size={18} />
+        </span>
+        <span className="brand-name">Haulage</span>
+      </Link>
+      {ctx ? (
+        <>
+          <nav className="nav-group" aria-labelledby="nav-workspace">
+            <div className="nav-group-title" id="nav-workspace">
+              Workspace
+            </div>
+            <NavLink href="/" exact label="Overview" icon={<LayoutDashboard size={18} aria-hidden />} />
+            <NavLink
+              href="/workslips"
+              label="Workslips"
+              icon={<ClipboardList size={18} aria-hidden />}
+              count={reviewCount}
+            />
+            <NavLink href="/fleet" label="Fleet" icon={<Truck size={18} aria-hidden />} />
+            <NavLink href="/customers" label="Customers" icon={<Contact size={18} aria-hidden />} />
+          </nav>
+          {/* Billing (invoices, receipts, driver and broker bills) arrives in v0.2–v0.4 and stays hidden until then. */}
+          <nav className="nav-group" aria-labelledby="nav-directory">
+            <div className="nav-group-title" id="nav-directory">
+              Directory
+            </div>
+            <NavLink href="/drivers" label="Drivers" icon={<Users size={18} aria-hidden />} />
+            <NavLink href="/brokers" label="Brokers" icon={<Handshake size={18} aria-hidden />} />
+          </nav>
+          {can(ctx, "reports.view") || can(ctx, "tax.configure") ? (
+            <nav className="nav-group" aria-labelledby="nav-finance">
+              <div className="nav-group-title" id="nav-finance">
+                Finance
+              </div>
+              {can(ctx, "reports.view") ? (
+                <NavLink href="/reports" label="Reports" icon={<BarChart3 size={18} aria-hidden />} />
+              ) : null}
+              {can(ctx, "tax.configure") ? (
+                <NavLink href="/gst-hst" label="GST/HST" icon={<Receipt size={18} aria-hidden />} />
+              ) : null}
+            </nav>
+          ) : null}
+        </>
+      ) : null}
+      <div className="sidebar-bottom">
+        <NavLink href="/settings" label="Settings" icon={<Settings size={18} aria-hidden />} />
+      </div>
+    </>
+  );
+
+  const topbar = (
+    <>
+      <CompanySwitcher
+        companies={viewer.memberships.map((m) => ({
+          id: m.companyId,
+          name: m.companyName,
+          isDemo: m.isDemo,
+        }))}
+        activeId={viewer.active?.companyId ?? null}
+        isDemo={viewer.active?.isDemo ?? false}
+      />
+      <div className="topbar-spacer" />
+      {ctx ? <SearchBox /> : null}
+      <ThemeSwitch initial={viewer.theme} compact />
+      <UserMenu
+        name={viewer.name}
+        email={viewer.email}
+        signOut={signOutAction}
+        canCreateCompanies={viewer.canCreateCompanies}
+      />
+    </>
+  );
+
+  return (
+    <ShellFrame sidebar={sidebar} topbar={topbar}>
+      {children}
+    </ShellFrame>
+  );
+}

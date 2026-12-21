@@ -1,0 +1,20 @@
+# Copy to terraform.tfvars and fill in. Contains NO secrets - never put
+# passwords or keys in this file (secrets live in AWS Secrets Manager).
+
+aws_region     = "ca-central-1"
+aws_account_id = "123456789012" # your AWS account ID (guard against the wrong account)
+
+app_domain_name = "haulage.example.ca"
+certificate_arn = "arn:aws:acm:ca-central-1:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+
+image_tag         = "bootstrap" # first image pushed by hand; later releases use the deploy workflow
+db_engine_version = "18.7"      # confirm: aws rds describe-db-engine-versions --engine postgres --region ca-central-1
+
+alarm_email = "ops@example.ca"
+
+backup_copy_enabled = false
+backup_copy_region  = "ca-west-1"
+
+# Optional GitHub OIDC deploy role (leave empty until a GitHub repository exists).
+github_repository           = "" # e.g. "your-org/haulage-app"
+create_github_oidc_provider = false # true only if production is in a different AWS account from staging

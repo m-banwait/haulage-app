@@ -1,0 +1,38 @@
+# dependencies
+node_modules/
+
+# next.js
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# local data (never commit)
+.data/
+backups/
+.env
+.env.local
+.env.*.local
+
+# tests
+test-results/
+playwright-report/
+blob-report/
+coverage/
+
+# terraform
+infra/**/.terraform/
+infra/**/*.tfstate
+infra/**/*.tfstate.*
+infra/**/*.tfplan
+infra/**/.terraform.lock.hcl.bak
+
+# os/editor
+.DS_Store
+Thumbs.db
+*.log
+
+# Terraform variable files can hold account details
+infra/**/terraform.tfvars
+infra/**/*.auto.tfvars
+

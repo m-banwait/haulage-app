@@ -1,0 +1,240 @@
+import { CheckCircle2, Circle, Plus } from "lucide-react";
+import Link from "next/link";
+import { overviewStats } from "@/domain/reports";
+import { setupChecklist, setupIssues } from "@/domain/tax";
+import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
+import { addMonths, formatDate, formatMonth, formatShortDate, monthRange, todayIn } from "@/lib/dates";
+import { formatQuantity } from "@/lib/quantities";
+import { Dash, Notice, PageHeader, PayeeLabel, Stat, StatusBadge } from "@/components/ui";
+import { can } from "@/server/context";
+import { readParams, type SearchParams } from "@/server/page";
+import { requireCtx } from "@/server/session";
+
+export const metadata = { title: "Overview" };
+
+export default async function OverviewPage({ searchParams }: { searchParams: SearchParams }) {
+  const ctx = await requireCtx();
+  const params = await readParams(searchParams);
+  const today = todayIn(ctx.timezone);
+  const month = /^\d{4}-\d{2}$/.test(params.month ?? "") ? params.month! : today.slice(0, 7);
+  const { start, end } = monthRange(month);
+  const prev = addMonths(`${month}-01`, -1).slice(0, 7);
+  const next = addMonths(`${month}-01`, 1).slice(0, 7);
+  const isAdmin = can(ctx, "company.configure");
+
+  const [stats, recent, checklist, issues] = await Promise.all([
+    overviewStats(ctx, start, end),
+    listWorkslips(ctx, {}, { sort: "number", dir: "desc", limit: 8 }),
+    isAdmin ? setupChecklist(ctx) : Promise.resolve([]),
+    isAdmin || can(ctx, "tax.configure") ? setupIssues(ctx) : Promise.resolve([]),
+  ]);
+  const incomplete = checklist.filter((c) => !c.done);
+  const range = `from=${start}&to=${end}`;
+  const totalWork = Object.values(stats.counts).reduce((a, b) => a + b, 0);
+
+  return (
+    <>
+      {params.created ? (
+        <Notice tone="ok" title={`${ctx.companyName} is ready.`}>
+          You are its Administrator. Work through the setup checklist below — everything can be changed later.
+        </Notice>
+      ) : null}
+      <PageHeader
+        title="Overview"
+        subtitle={
+          <>
+            Work with a service date in <strong>{formatMonth(month)}</strong> ·{" "}
+            {ctx.timezone.replace("America/", "")} time
+          </>
+        }
+        actions={
+          <>
+            <nav className="row" aria-label="Choose month">
+              <Link className="btn btn-sm" href={`/?month=${prev}`} scroll={false}>
+                ← {formatMonth(prev)}
+              </Link>
+              {month !== today.slice(0, 7) ? (
+                <Link className="btn btn-sm" href="/" scroll={false}>
+                  This month
+                </Link>
+              ) : null}
+              <Link className="btn btn-sm" href={`/?month=${next}`} scroll={false}>
+                {formatMonth(next)} →
+              </Link>
+            </nav>
+            {can(ctx, "workslip.enter") ? (
+              <Link className="btn btn-primary" href="/workslips/new">
+                <Plus size={16} aria-hidden /> New workslip
+              </Link>
+            ) : null}
+          </>
+        }
+      />
+
+      <section aria-labelledby="work-counts" className="stack">
+        <h2 id="work-counts" className="sr-only">
+          Work counts
+        </h2>
+        <div className="grid grid-4">
+          <Stat
+            label="Workslips this month"
+            value={totalWork}
+            href={`/workslips?${range}`}
+            note="All statuses, by service date"
+          />
+          <Stat
+            label="Waiting for review"
+            value={stats.counts.in_review}
+            href={`/workslips?${range}&status=in_review`}
+            note={`${stats.counts.needs_correction} need correction · ${stats.counts.draft} drafts`}
+          />
+          <Stat
+            label="Approved"
+            value={stats.counts.approved}
+            href={`/workslips?${range}&status=approved`}
+            note={`${stats.counts.rejected} rejected`}
+          />
+          <Stat
+            label="Trucks working"
+            value={stats.trucksOwn + stats.trucksBrokered}
+            href={`/workslips?${range}&status=approved`}
+            note={`${stats.trucksOwn} own · ${stats.trucksBrokered} brokered (approved work)`}
+          />
+        </div>
+        <div className="grid grid-3">
+          <Stat
+            label="Approved hours"
+            value={formatQuantity(stats.hours, "h")}
+            note="Hourly work"
+            href={`/reports?tab=quantities&${range}`}
+          />
+          <Stat
+            label="Approved weight"
+            value={formatQuantity(stats.tonnes, "t")}
+            note="Tonnes (converted from the unit written)"
+            href={`/reports?tab=quantities&${range}`}
+          />
+          <Stat
+            label="Approved loads"
+            value={formatQuantity(stats.loads, "loads")}
+            note="Load counts"
+            href={`/reports?tab=quantities&${range}`}
+          />
+        </div>
+      </section>
+
+      <div className="grid grid-main-side">
+        <section className="card flush" aria-labelledby="recent">
+          <div className="card-header">
+            <h2 id="recent">Recent workslips</h2>
+            <Link href="/workslips">Open the work register →</Link>
+          </div>
+          {recent.length === 0 ? (
+            <div className="empty">
+              <strong>No workslips yet</strong>
+              <span>Start one from a paper ticket or timesheet. A photo is optional.</span>
+              {can(ctx, "workslip.enter") ? (
+                <Link className="btn btn-primary" href="/workslips/new">
+                  New workslip
+                </Link>
+              ) : null}
+            </div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Workslip</th>
+                    <th scope="col">Service date</th>
+                    <th scope="col">Customer</th>
+                    <th scope="col">Truck</th>
+                    <th scope="col">Driver or broker</th>
+                    <th scope="col">Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recent.map((w) => (
+                    <tr key={w.id}>
+                      <td>
+                        <Link href={`/workslips/${w.id}`}>{w.number}</Link>
+                        <div className="meta">{w.ticket_number ?? "No ticket number"}</div>
+                      </td>
+                      <td className="nowrap">
+                        {w.service_date ? formatShortDate(w.service_date) : <Dash />}
+                      </td>
+                      <td>
+                        <Dash value={w.customer_name} />
+                      </td>
+                      <td>
+                        {w.truck_id ? <Link href={`/fleet/${w.truck_id}`}>{w.unit_number}</Link> : <Dash />}
+                      </td>
+                      <td>
+                        <PayeeLabel type={w.assignment_type} name={w.payee_name} />
+                      </td>
+                      <td>
+                        <StatusBadge status={w.status as WorkslipStatus} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <div className="stack">
+          {isAdmin && incomplete.length > 0 ? (
+            <section className="card" aria-labelledby="setup">
+              <h2 id="setup">Setup checklist</h2>
+              <p className="meta">
+                {checklist.length - incomplete.length} of {checklist.length} done
+              </p>
+              <ul className="checklist">
+                {checklist.map((c) => (
+                  <li key={c.label}>
+                    {c.done ? (
+                      <CheckCircle2 size={18} className="done" aria-label="Done" />
+                    ) : (
+                      <Circle size={18} className="todo" aria-label="To do" />
+                    )}
+                    {c.done ? <span className="muted">{c.label}</span> : <Link href={c.href}>{c.label}</Link>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+          {issues.length > 0 ? (
+            <section className="card" aria-labelledby="missing">
+              <h2 id="missing">Missing setup</h2>
+              <ul className="checklist">
+                {issues.slice(0, 6).map((i, n) => (
+                  <li key={n}>
+                    <span className={`badge ${i.severity === "blocker" ? "err" : "warn"}`}>{i.area}</span>
+                    <Link href={i.href}>{i.message}</Link>
+                  </li>
+                ))}
+              </ul>
+              {issues.length > 6 ? (
+                <Link href="/reports?tab=setup">See all {issues.length} items →</Link>
+              ) : null}
+            </section>
+          ) : null}
+          <section className="card" aria-labelledby="status-key">
+            <h2 id="status-key">This month by status</h2>
+            <ul className="checklist">
+              {(Object.keys(STATUS_LABEL) as WorkslipStatus[]).map((s) => (
+                <li key={s} style={{ justifyContent: "space-between" }}>
+                  <Link href={`/workslips?${range}&status=${s}`}>
+                    <StatusBadge status={s} />
+                  </Link>
+                  <span className="num">{stats.counts[s]}</span>
+                </li>
+              ))}
+            </ul>
+            <p className="meta">Updated {formatDate(today)}. Money totals arrive with invoicing (v0.2).</p>
+          </section>
+        </div>
+      </div>
+    </>
+  );
+}

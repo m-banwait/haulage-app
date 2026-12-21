@@ -1,0 +1,251 @@
+import { Plus } from "lucide-react";
+import Link from "next/link";
+import { setDirectoryStatusAction, updateCustomerAction } from "@/app/actions/directory";
+import { getCustomer } from "@/domain/directory";
+import { listJobs } from "@/domain/operations";
+import { formatRate, listCustomerRates } from "@/domain/rates";
+import { listWorkslips } from "@/domain/workslips";
+import { formatDate } from "@/lib/dates";
+import { formatQuantity } from "@/lib/quantities";
+import { CustomerFields } from "@/components/directory-fields";
+import { ActionButton, ActionForm, SubmitButton } from "@/components/forms";
+import { Badge, Dash, Notice, PageHeader, PayeeLabel, StatusBadge } from "@/components/ui";
+import { can } from "@/server/context";
+import { loadOr404, readParams, type SearchParams } from "@/server/page";
+import { requireCtx } from "@/server/session";
+
+export const metadata = { title: "Customer" };
+
+export default async function CustomerPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: SearchParams;
+}) {
+  const ctx = await requireCtx();
+  const { id } = await params;
+  const sp = await readParams(searchParams);
+  const c = await loadOr404(getCustomer(ctx, id));
+  const [jobs, work, rates] = await Promise.all([
+    listJobs(ctx, { customerId: c.id, includeArchived: true }),
+    listWorkslips(ctx, { customerId: c.id }, { sort: "service_date", dir: "desc", limit: 15 }),
+    can(ctx, "rates.view") ? listCustomerRates(ctx, { customerId: c.id }) : Promise.resolve(null),
+  ]);
+  const manage = can(ctx, "directory.manage");
+  const address = [c.address_line1, c.address_line2, c.city, c.province, c.postal_code]
+    .filter(Boolean)
+    .join(", ");
+  return (
+    <>
+      {sp.done === "created" ? <Notice tone="ok">Customer added.</Notice> : null}
+      <PageHeader
+        crumbs={[{ href: "/customers", label: "Customers" }]}
+        title={
+          <span className="row" style={{ gap: 12 }}>
+            {c.name} {c.status === "archived" ? <Badge>Archived</Badge> : null}
+          </span>
+        }
+        subtitle={c.legal_name && c.legal_name !== c.name ? c.legal_name : undefined}
+        actions={
+          <>
+            <Link className="btn" href={`/workslips?customer=${c.id}`}>
+              All work for this customer
+            </Link>
+            {manage ? (
+              <ActionButton
+                action={setDirectoryStatusAction}
+                hidden={{
+                  table: "customer",
+                  id: c.id,
+                  revision: c.revision,
+                  status: c.status === "active" ? "archived" : "active",
+                }}
+                variant={c.status === "active" ? "danger" : "secondary"}
+                confirm={
+                  c.status === "active" ? `Archive ${c.name}? Past work and history stay intact.` : undefined
+                }
+              >
+                {c.status === "active" ? "Archive" : "Reactivate"}
+              </ActionButton>
+            ) : null}
+          </>
+        }
+      />
+      <div className="grid grid-main-side">
+        <div className="stack" style={{ gap: 18 }}>
+          <section className="card flush" aria-labelledby="work-h">
+            <div className="card-header">
+              <h2 id="work-h">Recent work</h2>
+              <Link href={`/workslips?customer=${c.id}`}>Open in the work register →</Link>
+            </div>
+            {work.length === 0 ? (
+              <div className="empty">No workslips for this customer yet.</div>
+            ) : (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th scope="col">Workslip</th>
+                      <th scope="col">Service date</th>
+                      <th scope="col">Job</th>
+                      <th scope="col">Truck</th>
+                      <th scope="col">Driver or broker</th>
+                      <th scope="col" className="num">
+                        Quantity
+                      </th>
+                      <th scope="col">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {work.map((w) => (
+                      <tr key={w.id}>
+                        <td>
+                          <Link href={`/workslips/${w.id}`}>{w.number}</Link>
+                        </td>
+                        <td className="nowrap">{w.service_date ? formatDate(w.service_date) : <Dash />}</td>
+                        <td>
+                          <Dash value={w.job_name} />
+                        </td>
+                        <td>
+                          {w.truck_id ? <Link href={`/fleet/${w.truck_id}`}>{w.unit_number}</Link> : <Dash />}
+                        </td>
+                        <td>
+                          <PayeeLabel type={w.assignment_type} name={w.payee_name} />
+                        </td>
+                        <td className="num">
+                          {w.quantity ? formatQuantity(w.quantity, w.unit_code) : <Dash />}
+                        </td>
+                        <td>
+                          <StatusBadge status={w.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {rates ? (
+            <section className="card flush" aria-labelledby="rates-h">
+              <div className="card-header">
+                <h2 id="rates-h">Customer rates</h2>
+                <Link href="/settings/rates?tab=customer">Rate history and changes →</Link>
+              </div>
+              {rates.length === 0 ? (
+                <div className="empty">
+                  <strong>No rates yet</strong>A missing rate does not block entry or approval, but is needed
+                  before invoicing.
+                </div>
+              ) : (
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th scope="col">Applies to</th>
+                        <th scope="col" className="num">
+                          Rate (CAD)
+                        </th>
+                        <th scope="col">Effective</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rates.map((r) => (
+                        <tr key={r.id}>
+                          <td>
+                            {r.job_name ?? "All jobs"} · {r.material_name ?? "any material"}
+                          </td>
+                          <td className="num">
+                            {formatRate(r.rate, r.unit_code)}
+                            {r.tax_inclusive ? <div className="meta">tax included</div> : null}
+                          </td>
+                          <td className="nowrap">
+                            {formatDate(r.effective_from)} –{" "}
+                            {r.effective_to ? formatDate(r.effective_to) : "open"}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          ) : null}
+
+          {manage ? (
+            <details className="panel">
+              <summary>Edit customer details</summary>
+              <div className="panel-body">
+                <ActionForm action={updateCustomerAction} className="stack-form" aria-label="Edit customer">
+                  <input type="hidden" name="id" value={c.id} />
+                  <input type="hidden" name="revision" value={c.revision} />
+                  <CustomerFields v={c} />
+                  <div className="form-actions">
+                    <SubmitButton>Save changes</SubmitButton>
+                  </div>
+                </ActionForm>
+              </div>
+            </details>
+          ) : null}
+        </div>
+
+        <aside className="stack" style={{ gap: 18 }}>
+          <section className="card" aria-labelledby="contact-h">
+            <h2 id="contact-h">Contact</h2>
+            <dl className="kv">
+              <dt>Contact</dt>
+              <dd>
+                <Dash value={c.contact_name} />
+              </dd>
+              <dt>Phone</dt>
+              <dd>
+                <Dash value={c.phone} />
+              </dd>
+              <dt>Email</dt>
+              <dd>
+                <Dash value={c.email} />
+              </dd>
+              <dt>Address</dt>
+              <dd>
+                <Dash value={address} />
+              </dd>
+              <dt>Notes</dt>
+              <dd style={{ whiteSpace: "pre-wrap" }}>
+                <Dash value={c.notes} />
+              </dd>
+            </dl>
+          </section>
+          <section className="card" aria-labelledby="jobs-h">
+            <div className="card-header">
+              <h2 id="jobs-h">Projects and jobs</h2>
+              {manage ? (
+                <Link className="btn btn-sm" href="/settings/jobs">
+                  <Plus size={14} aria-hidden /> Manage
+                </Link>
+              ) : null}
+            </div>
+            {jobs.length === 0 ? (
+              <p className="muted small">No jobs. Tickets can be entered without a job reference.</p>
+            ) : (
+              <ul className="checklist">
+                {jobs.map((j) => (
+                  <li key={j.id} style={{ flexDirection: "column", gap: 0 }}>
+                    <Link href={`/workslips?customer=${c.id}&job=${j.id}`}>
+                      {j.code ? `${j.code} · ` : ""}
+                      {j.name}
+                    </Link>
+                    <span className="meta">
+                      {j.pickup_site_name ?? "—"} → {j.dropoff_site_name ?? "—"}
+                      {j.status === "archived" ? " · archived" : ""}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </aside>
+      </div>
+    </>
+  );
+}
