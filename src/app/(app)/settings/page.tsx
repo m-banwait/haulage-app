@@ -154,7 +154,7 @@ export default async function SettingsPage() {
         return (
           <section key={g.title} className="stack" aria-labelledby={`g-${g.title}`}>
             <h2 id={`g-${g.title}`}>{g.title}</h2>
-            <div className="grid grid-3">
+            <div className="grid grid-3 grid-tiles">
               {items.map((i) => (
                 <Link key={i.href} href={i.href} className="card" style={{ color: "var(--text)" }}>
                   <div className="row" style={{ gap: 10 }}>

@@ -113,4 +113,50 @@ test.describe("accessibility and screenshots", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await setTheme(page, "Light");
   });
+
+  test("wide and ultrawide screens use the full width (16:9, 21:9)", async ({ page }) => {
+    await signIn(page);
+    for (const [width, height] of [
+      [1920, 1080],
+      [2560, 1080],
+      [3440, 1440],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      const size = `${width}x${height}`;
+
+      await page.goto("/workslips");
+      const main = (await page.locator("main").boundingBox())!;
+      const table = (await page.locator("table").first().boundingBox())!;
+      // Sidebar is 230 px and the content gutters are 32 px each side: nothing else is left empty.
+      expect(main.width).toBeGreaterThan(width - 240);
+      expect(table.width).toBeGreaterThan(width - 330);
+      await page.screenshot({ path: `test-results/screenshots/workslips-light-${size}.png` });
+
+      await page.goto("/workslips/new");
+      const ticket = (await page.getByRole("group", { name: "Ticket", exact: true }).boundingBox())!;
+      const job = (await page.getByRole("group", { name: "Job", exact: true }).boundingBox())!;
+      if (width >= 2200) {
+        // Long forms put sections side by side instead of stretching every input.
+        expect(Math.abs(ticket.y - job.y)).toBeLessThan(2);
+        expect(job.x).toBeGreaterThan(ticket.x + ticket.width);
+      } else {
+        expect(job.y).toBeGreaterThan(ticket.y + ticket.height);
+      }
+      await page.screenshot({ path: `test-results/screenshots/new-workslip-light-${size}.png` });
+
+      for (const [name, path] of [
+        ["overview", "/"],
+        ["fleet", "/fleet"],
+        ["settings", "/settings"],
+      ] as const) {
+        await page.goto(path);
+        await page.screenshot({ path: `test-results/screenshots/${name}-light-${size}.png` });
+      }
+      await page.goto("/workslips?status=approved");
+      await page.locator("tbody tr a").first().click();
+      await expect(page.getByRole("heading", { level: 1 })).toContainText("WS-");
+      await page.screenshot({ path: `test-results/screenshots/workslip-detail-light-${size}.png` });
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  });
 });

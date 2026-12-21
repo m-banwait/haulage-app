@@ -12,7 +12,7 @@ Evidence for every row below:
 | Formatting (`npm run format:check`) | Pass |
 | Unit and database tests (`npm test`) | 55 pass |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 13 pass |
+| Browser tests (`npm run e2e`) | 14 pass |
 | Docker (`docker compose up -d --build`) | Healthy; sign-in, main pages and a demo attachment checked on port 3000; came back by itself after a computer restart |
 | AWS plan (`terraform validate`) | Pass for staging and production; not applied |
 
@@ -46,7 +46,8 @@ What `appearance.spec.ts` checks:
 - unsaved input survives a theme change;
 - print output is light;
 - the axe WCAG 2.2 AA scan passes in both themes;
-- screenshots at 1440, 1024, 768 and 390 px in both themes.
+- screenshots at 1440, 1024, 768 and 390 px in both themes;
+- wide and ultrawide screens (1920×1080, 2560×1080, 3440×1440) use the full width, and the workslip form places its sections side by side from 2200 px.
 
 What UI01 still needs:
 

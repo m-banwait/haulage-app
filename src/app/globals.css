@@ -301,7 +301,6 @@ p {
   display: flex;
   flex-direction: column;
   gap: 20px;
-  max-width: 1600px;
   width: 100%;
 }
 .btn.nav-toggle {
@@ -1094,6 +1093,32 @@ details.panel > .panel-body {
 }
 .auth-card {
   width: min(440px, 100%);
+}
+
+/* ---------------------------------------------------------------- Wide screens */
+/* Ultrawide (21:9, 32:9) and large monitors: lists and tables use the full width. The main column
+   of detail pages gets the extra room, card grids add columns, and long forms place their sections
+   side by side so each input keeps a comfortable width. */
+@media (min-width: 2200px) {
+  .grid-main-side {
+    grid-template-columns: minmax(0, 3fr) minmax(360px, 1fr);
+  }
+  /* Link tiles (Settings) add columns at the same tile width; summary rows keep stretching. */
+  .grid.grid-tiles {
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  }
+  .stack-form.sections-form {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 28px;
+    align-items: start;
+  }
+  .stack-form.sections-form > .form-section {
+    min-width: 0;
+  }
+  .stack-form.sections-form > :not(.form-section) {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---------------------------------------------------------------- Responsive */

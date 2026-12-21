@@ -262,7 +262,7 @@ export function WorkslipForm({
   return (
     <ActionForm
       action={action}
-      className="stack-form"
+      className="stack-form sections-form"
       aria-label={mode === "create" ? "New workslip" : "Edit workslip"}
     >
       {workslipId ? <input type="hidden" name="id" value={workslipId} /> : null}
