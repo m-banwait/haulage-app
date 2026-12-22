@@ -56,7 +56,8 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
       {
         href: "/settings/gst-hst",
         title: "GST/HST",
-        description: "Account number, method, filing frequency, reporting periods and rates.",
+        description:
+          "Account number, method, filing frequency, reporting periods, rates and how long to keep records.",
         icon: <Receipt size={20} aria-hidden />,
         permission: "tax.configure",
       },

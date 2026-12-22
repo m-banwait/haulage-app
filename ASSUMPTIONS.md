@@ -226,6 +226,52 @@ These are pilot defaults from the workplan. All can be changed later.
   has draft driver and broker bills, one paid driver bill (DB-1001), two held tickets and the
   broker invoice DEMO-INV-4471 to review. Supplier names, numbers and documents are made up.
 
+## GST/HST returns (v0.5)
+
+These are pilot defaults from the workplan. All can be changed later.
+
+- **Who:** Administrator and Finance see returns. Recording and accepting outside entries and
+  reviewing flagged entries need the GST/HST review permission. Approving and locking, and
+  recording the filing and payments, need the period close permission. Only an Administrator can
+  unlock an approved return, and only before it is filed. Clerks and reviewers see nothing.
+- **Regular method only.** The worksheet follows CRA lines 101 to 115 for the regular method. A
+  company on the Quick Method, or whose method is not confirmed, cannot approve a return in the
+  app and prepares it with its accountant.
+- **Line 101** is the sum of the amounts before tax in exact cents, rounded to the nearest dollar
+  (half away from zero) only on the line itself. Every other line keeps its cents.
+- **Outside entries** are a tax register only. They record other revenue, other input tax credits,
+  credits from an earlier period, adjustments, bad debts and recoveries, instalments, rebates and
+  self-assessed tax (lines 205 and 405). Each one needs a source reference, a date in the right
+  range, an amount, evidence (a file or a note saying where it is) and a tax reviewer's acceptance.
+  A reference that matches an invoice or credit note issued in the app, or a supplier invoice
+  recorded in the app, is refused so nothing is counted twice. No payment is made from them.
+- **CSV import** of outside entries is all or nothing: a file with any error row is refused whole.
+  Rows already recorded are skipped, and importing the same file again adds nothing.
+- **Reconciling with your books** compares three totals: other sales, the GST/HST on them, and other
+  input tax credits. A period cannot be approved until these match, or until someone confirms
+  there is nothing outside the app (also for a nil period).
+- **Blockers and warnings.** Approval is blocked by: the method, a period that has not ended, an
+  earlier period still open with entries, flagged entries without a reviewer's note, unapplied
+  money received by the period end whose nature is not decided, outside entries not reconciled or
+  waiting for review. These are only warnings, kept with the approved version: earlier empty
+  periods still open, reversed advances waiting for a decision (the decision goes in the period
+  when it is made), supplier invoices ready to claim or deferred, and approved work not invoiced.
+- **Approval** checks that nothing changed since the page was opened, then stores the summary PDF,
+  the detail CSV and an evidence index with fingerprints (sha256), and locks the period. From then
+  on the database refuses any new sales tax or input tax credit entry in that period (an invoice,
+  credit note, advance or credit claim), and any new outside entry.
+- **After filing** the approved version can never be unlocked or changed. Later corrections go in
+  the period where they happen, linked to the original period. Amending a filed return is done
+  with the CRA, outside the app.
+- **The filing record** (date, how, CRA confirmation number) can be corrected with a reason; the
+  change is kept in the company history. Payments and refunds are recorded in full or in parts,
+  and a wrong one is withdrawn with a reason, never deleted.
+- **Keeping records:** the app shows "keep records until" as the end of the fiscal year the period
+  falls in, plus the number of years in Settings → GST/HST (6 by default, the general CRA rule).
+  This is a reminder only. The app deletes nothing.
+- **Analysis filters** (customer, truck, job, driver or broker) change only what is shown. The
+  return, the files and the approval always use the whole company.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The

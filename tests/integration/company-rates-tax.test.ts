@@ -14,6 +14,9 @@ import {
   type WorkslipStatus,
 } from "@/domain/workslips";
 import { findGaps } from "@/lib/taxCalendar";
+import { approveAndLock } from "@/domain/taxReturnExports";
+import { getWorksheet, reconcileOutside, recordFiling } from "@/domain/taxReturns";
+import { todayIn } from "@/lib/dates";
 import { resetDemo } from "@/demo/seed";
 import { fileFrom, solidPng } from "../images";
 import { db, fleet, join, newCompany, newUser, sql, submitted, ticket } from "./helpers";
@@ -185,6 +188,26 @@ describe("demo reset (only the demo company)", async () => {
       "light",
       fileFrom(solidPng(60, 20, [200, 30, 30, 255]), "demo.png", "image/png"),
     );
+    // A demo return approved, locked and filed (permanent records elsewhere) is still reset.
+    const today = todayIn(demoCtx.timezone);
+    const ended = await db().maybeOne<{ id: string; revision: number }>(sql`
+      SELECT id, revision FROM tax_reporting_period
+      WHERE company_id = ${firstDemo} AND status = 'open' AND end_date < ${today}::date
+      ORDER BY start_date LIMIT 1`);
+    if (ended) {
+      await reconcileOutside(demoCtx, ended.id, {
+        decision: "none",
+        confirm: "on",
+        revision: ended.revision,
+      });
+      const w = await getWorksheet(demoCtx, ended.id);
+      await approveAndLock(demoCtx, ended.id, { fingerprint: w.fingerprint, confirm: "on" }, null);
+      await recordFiling(demoCtx, ended.id, {
+        filed_on: today,
+        method: "netfile",
+        confirmation: "DEMO-TEST",
+      });
+    }
     const secondDemo = await resetDemo();
     expect(secondDemo).not.toBe(firstDemo);
     const fresh = await db().one<{ logo_file_id: string | null }>(

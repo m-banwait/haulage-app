@@ -44,6 +44,7 @@ export interface TaxProfile {
   fiscal_year_end_day: number | null;
   reviewer_user_id: string | null;
   reviewer_name: string | null;
+  retention_years: number;
   revision: number;
   updated_at: string;
 }
@@ -75,6 +76,8 @@ const profileSchema = z.object({
   fiscal_year_end_month: optInt(1, 12),
   fiscal_year_end_day: optInt(1, 31),
   reviewer_user_id: z.preprocess((v) => (v === "" || v === undefined ? null : v), z.string().nullable()),
+  /** Blank keeps the current value. */
+  retention_years: optInt(6, 99),
   revision: revisionField,
 });
 
@@ -127,6 +130,7 @@ export async function updateTaxProfile(ctx: Ctx, input: Record<string, unknown>)
         method_confirmed_by = ${fields.method === "unconfirmed" ? null : methodChanged ? ctx.userId : sql`coalesce(method_confirmed_by, ${ctx.userId})`},
         filer_type = ${fields.filer_type}, fiscal_year_end_month = ${fields.fiscal_year_end_month},
         fiscal_year_end_day = ${fields.fiscal_year_end_day}, reviewer_user_id = ${fields.reviewer_user_id},
+        retention_years = coalesce(${fields.retention_years}::int, retention_years),
         revision = revision + 1, updated_at = now(), updated_by = ${ctx.userId}
       WHERE company_id = ${ctx.companyId}`);
     await audit(tx, {

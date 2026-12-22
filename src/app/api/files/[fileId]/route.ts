@@ -1,4 +1,5 @@
 import { isUuid } from "@/domain/common";
+import { canSeeReturns } from "@/domain/taxReturns";
 import { db, sql } from "@/lib/db";
 import { readStoredFile } from "@/server/storage";
 import { ctxFromViewer, getViewer } from "@/server/session";
@@ -16,6 +17,14 @@ export async function GET(req: Request, { params }: { params: Promise<{ fileId: 
     SELECT storage_key, original_name, content_type FROM stored_file
     WHERE id = ${fileId} AND company_id = ${ctx.companyId}`);
   if (!file) return new Response("Not found in the current company.", { status: 404 });
+  // GST/HST working papers and outside-entry evidence are tax detail: tax roles only.
+  const taxFile = await db().maybeOne<{ ok: number }>(sql`
+    SELECT 1 AS ok FROM tax_return_version WHERE company_id = ${ctx.companyId} AND ${fileId} IN (pdf_file_id, csv_file_id)
+    UNION ALL SELECT 1 FROM tax_external_import WHERE company_id = ${ctx.companyId} AND file_id = ${fileId}
+    UNION ALL SELECT 1 FROM tax_external_entry WHERE company_id = ${ctx.companyId} AND evidence_file_id = ${fileId}
+    LIMIT 1`);
+  if (taxFile && !canSeeReturns(ctx))
+    return new Response("You do not have access to this file.", { status: 403 });
   let bytes: Buffer;
   try {
     bytes = await readStoredFile(file.storage_key);

@@ -113,6 +113,24 @@ const CONSTRAINT_MESSAGES: Record<string, { message: string; field?: string }> =
   bill_settlement_active_uq: { message: "A payment is already recorded for this bill. Reload the page." },
   obligation_settlement_active_uq: { message: "A payment is already recorded for this ticket." },
   purchase_tax_event_source_uq: { message: "This input tax credit has already been claimed." },
+  tax_external_entry_reference_uq: {
+    message:
+      "An outside entry of this kind with this reference is already recorded. It cannot be counted twice.",
+    field: "reference",
+  },
+  tax_external_entry_evidence: {
+    message: "Attach the evidence or describe where it is kept.",
+    field: "evidence_note",
+  },
+  tax_return_version_current_uq: { message: "This period was already approved and locked. Reload the page." },
+  tax_return_version_number_uq: { message: "This period was already approved and locked. Reload the page." },
+  tax_filing_record_version_uq: { message: "A filing is already recorded for this return. Reload the page." },
+  tax_event_review_sales_uq: { message: "This entry was already reviewed. Reload the page." },
+  tax_event_review_purchase_uq: { message: "This entry was already reviewed. Reload the page." },
+  tax_profile_retention_minimum: {
+    message: "Keep GST/HST records for at least 6 years.",
+    field: "retention_years",
+  },
   broker_zero_rated_reviewed: {
     message: "Zero-rated freight needs a written reason from a tax reviewer.",
     field: "reason",
@@ -120,8 +138,17 @@ const CONSTRAINT_MESSAGES: Record<string, { message: string; field?: string }> =
 };
 
 export function fromDatabaseError(err: unknown): AppError | null {
-  const e = err as { code?: string; constraint?: string; message?: string };
+  const e = err as { code?: string; constraint?: string; message?: string; where?: string };
   if (!e || typeof e.code !== "string") return null;
+  // Guard rails raised by our own database triggers carry a message written for people.
+  if (
+    (e.code === "23514" || e.code === "23001") &&
+    !e.constraint &&
+    e.where?.includes("PL/pgSQL") &&
+    e.message
+  ) {
+    return new AppError("validation", e.message.endsWith(".") ? e.message : `${e.message}.`);
+  }
   if (["23505", "23P01", "23514", "23503"].includes(e.code)) {
     const known = e.constraint ? CONSTRAINT_MESSAGES[e.constraint] : undefined;
     if (known) {

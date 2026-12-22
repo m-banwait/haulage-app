@@ -60,6 +60,12 @@ export async function deleteDemoCompany(): Promise<boolean> {
   if (!id) return false;
   await withTx(async (tx) => {
     const tables = [
+      "tax_remittance",
+      "tax_filing_record",
+      "tax_return_version",
+      "tax_event_review",
+      "tax_external_entry",
+      "tax_external_import",
       "purchase_tax_event",
       "supplier_document_line",
       "supplier_document",

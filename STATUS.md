@@ -1,30 +1,43 @@
 # Implementation status
 
-**Current target: v0.4 — driver and broker bills.** Built and checked on 22 December 2026.
-v0.5 (the GST/HST return and period close) has not started.
+**Current target: v0.5 — GST/HST returns and period close.** Built and checked on 22 December 2026.
+v1.0 (fleet reconciliation, restore and deployment) has not started.
 
 v0.1 (company setup and manual entry), v0.2 (invoicing) and v0.3 (receipts) were finished on
-21 December 2026. Added on request after v0.1: full use of wide and ultrawide screens, and a company
-logo.
+21 December 2026, and v0.4 (driver and broker bills) on 22 December 2026. Added on request after
+v0.1: full use of wide and ultrawide screens, and a company logo.
 
-Evidence for every row below, as of v0.4:
+Evidence for every row below, as of v0.5:
 
 | Check | Result |
 | --- | --- |
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 174 pass (44 of them for v0.4) |
+| Unit and database tests (`npm test`) | 200 pass (26 of them for v0.5) |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 35 pass (7 of them for v0.4) |
-| Docker (`docker compose up -d --build`) | Backup taken first. Database change 0008 applied by itself. Healthy; sign-in, the bill pages, the bill settings and the new report checked on port 3000. Your own company's records were compared before and after, and are unchanged. Both companies received bill settings and DB-1001 / BB-1001 numbering. |
-| AWS plan (`terraform validate`) | Pass for staging and production; not applied |
+| Browser tests (`npm run e2e`) | 42 pass (7 of them for v0.5) |
+| Docker (`docker compose up -d --build`) | Backup taken first. Database change 0009 applied by itself. Healthy; sign-in, every tab of a return, the three downloads, GST/HST settings and the old sales tax register link checked on port 3000. Your own company's records were compared before and after, leaving out only the new columns, and are unchanged. Both companies keep tax records for 6 years by default. |
+| AWS plan (`terraform validate`) | Not changed in v0.5 (passed at v0.4); not applied |
 
 Test files:
 
 - `tests/unit/` covers dates, quantities, money and HST rounding, the GST/HST calendar and roles.
 - `tests/integration/` covers database rules, using the `haulage_test` database.
 - `tests/e2e/` holds the Playwright browser tests.
+
+## v0.5 workplan items
+
+| ID | What it covers | Main code | Tests | Outstanding |
+| --- | --- | --- | --- | --- |
+| **Release gate** | Reproduce a tax period with an unpaid sale and a documented input tax credit: the March $1,000 sale gives line 103 $130, the driver's $600 + $78 invoice gives line 106 $78 and net tax $52, whether or not the customer has paid; April's $600 and $530 payments add no tax | `src/domain/taxReturns.ts` `buildWorksheet`, `src/lib/gstReturn.ts` `computeLines` | "line 103 is $130, line 106 is $78 and net tax 109 is $52 in March", "the April $600 and $530 payments add no new tax to April"; unit "March example…" | None |
+| **Ontario release tests** | $65 of other credits gives −$13 net tax and a $13 refund on line 114, and the same import again changes nothing; a $113 advance gives $13 in March and $117 in April; a nil period gives an explicit zero worksheet; a credit after filing leaves the filed version alone and goes in the open period, linked. (Zero-rated interlining and the $100 / $500 evidence tiers were covered in v0.4.) | `importOutsideEntries`, `correctionLinks`, `closeChecks` | "imports $65 of other ITCs from a CSV…", "repeating the import changes nothing…", "blocks March while the unapplied money is undecided, then reports $13 in March", "produces an explicit zero worksheet…", "routes a credit note after filing to the open period…" | None |
+| **T05** (v0.5 part) | A correction is never applied twice and never edits a filed version; credit notes, reduced credits, advances, bad debts and recoveries show where the original was reported | `correctionLinks`, Previously reported tab, `tax_return_version_guard` | "routes a credit note after filing…", "records the filing and the refund, then refuses to unlock a filed return" | Amending a filed return is done with the CRA, outside the app |
+| **T06** | Company-wide regular-method worksheet, CRA lines 101 to 115 (101 rounded to whole dollars, cents kept elsewhere); separate sales, purchases and credits, outside entries, exceptions and previously reported registers, each opening its source; customer, truck, job and payee filters for analysis only | `/gst-hst/[periodId]`, `src/components/gst-return-tabs.tsx` | Unit "places every outside kind on its CRA line", "rounds line 101…"; e2e sales tab and filters | None |
+| **T07** | Outside entries one by one or by CSV, with reference, date, amount, evidence and a reviewer; duplicates of app invoices, supplier invoices or earlier entries refused; worksheet blocked until reconciled or confirmed none (nil periods too); finance approves and locks a version with the PDF summary, CSV detail and evidence index; filing, payment and refund recorded afterwards; unlock only by an Administrator before filing; keep-until date shown | `addOutsideEntry`, `importOutsideEntries`, `reconcileOutside`, `approveReturn`, `recordFiling`, `recordRemittance`, `unlockReturn`, `0009_tax_returns.sql` | "blocks the close until outside records are reconciled", "refuses the same reference…", "reconciles the outside entries only when they match the books", "refuses an approval made from a stale worksheet…", "serves the stored PDF and CSV, and a package…", "keeps a locked period closed…", "lets only an administrator unlock…"; e2e nil close, download and filing | Files are stored on this computer; storing them in Canada on AWS comes with v1.0 |
+| **UI05** | Company, period, method and lock status above the worksheet; sales tax, claimable credits, adjustments, net tax and estimated balance shown separately, each opening its entries; missing evidence and unreconciled outside records listed before closing; chart of tax charged and credits claimed with labelled axis, square markers for the second series, focusable values and the periods table as its table view | `/gst-hst`, `/gst-hst/[periodId]`, `src/components/tax-chart.tsx` | `gst-hst.spec.ts`: close flow, chart focus, clerk denied, axe scan of 9 pages in both themes, screenshots at 4 widths | Same open checks as UI01 (200% zoom, keyboard walk-through) |
+| **Reports and settings (§5, v0.5)** | Returns list with due dates, status, balance and keep-until; filing calendar and tax reviewer from v0.1; period locks; retention years in Settings → GST/HST | `periodSummaries`, `src/components/gst-hst-page.tsx` | Demo reset test with a filed demo return | None |
+| **Access** | Administrator and Finance see returns and their files; review, close and unlock rights kept apart; clerks and other companies see nothing | `canSeeReturns`, `returnRights`, `/api/files` check | "keeps returns and their files away from office clerks and other companies"; e2e "a clerk has no access to GST/HST returns" | None |
 
 ## v0.4 workplan items
 
@@ -115,13 +128,19 @@ What UI01 still needs:
 - Checks for 200% zoom, reduced motion and a full keyboard walk-through have not been run yet. The styles support reduced motion, and focus rings are visible, but neither is tested.
 - The invoice builder (v0.2), the receipt screen (v0.3) and the bill page (v0.4) keep their totals in a panel beside the lines.
 
-## Not in v0.4 (by plan)
+## Not in v0.5 (by plan)
 
-- The GST/HST return worksheet and period close (v0.5). Claimed input tax credits are recorded and
-  will feed the return.
+- Filing or paying with the CRA from the app. Returns are filed and paid outside the app and
+  recorded here.
+- The Quick Method worksheet. A Quick Method company prepares its return with its accountant.
+- Amending a filed return. Later corrections go in the open period; amendments are made with the
+  CRA.
+- Fleet comparison and reconciliation reports and deployment (v1.0).
 - Part payments to a driver or broker, and paying several bills with one payment record.
 - Sending money from the app. Bills are paid outside the app and recorded here.
-- Bad debts, refunds paid back to a customer, and receipts in other currencies.
+- Writing off a customer invoice as a bad debt in the receivables, refunds paid back to a customer,
+  and receipts in other currencies. The tax part of a bad debt or a recovery is entered as an
+  outside entry on the return.
 - Sending email from the app. Invoices, receipts and statements are downloaded and sent by you.
 - Restoring from a backup (v1.0, L04). The backup command already saves the database and the
   attachments.

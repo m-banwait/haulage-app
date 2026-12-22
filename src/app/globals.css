@@ -14,6 +14,8 @@
   --divider: #dfe6ef;
   --outline: #7b8fa5;
   --accent: #0084dd;
+  --series-1: #0084dd;
+  --series-2: #00a39a;
   --btn-fg: #ffffff;
   --btn-bg: #0069b4;
   --nav-fg: #0069b4;
@@ -38,6 +40,8 @@
   --divider: #25374b;
   --outline: #5b728b;
   --accent: #55b9ff;
+  --series-1: #4aa3f5;
+  --series-2: #0faf95;
   --btn-fg: #061b2f;
   --btn-bg: #63beff;
   --nav-fg: #86ceff;
@@ -64,6 +68,8 @@
     --divider: #25374b;
     --outline: #5b728b;
     --accent: #55b9ff;
+    --series-1: #4aa3f5;
+    --series-2: #0faf95;
     --btn-fg: #061b2f;
     --btn-bg: #63beff;
     --nav-fg: #86ceff;
@@ -1424,6 +1430,224 @@ details.panel > .panel-body {
 }
 
 /* Printing always uses white paper and dark text. */
+/* ---------------------------------------------------------------- GST/HST returns (v0.5) */
+.grid-5 {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.return-facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px 24px;
+  margin: 0;
+}
+.return-facts > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.return-facts dt {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.return-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.issue-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.lines-table th[scope="row"] {
+  font-weight: 600;
+  width: 64px;
+}
+.lines-table tr.line-total td,
+.lines-table tr.line-total th {
+  background: var(--nav-bg);
+}
+.lines-table tr.line-total td:nth-child(2) {
+  font-weight: 600;
+}
+.entry-decide {
+  margin-top: 8px;
+  gap: 8px;
+  min-width: 200px;
+}
+details.disclosure {
+  margin-top: 8px;
+}
+details.disclosure > summary {
+  cursor: pointer;
+  color: var(--nav-fg);
+  font-size: 14px;
+  width: max-content;
+}
+details.disclosure[open] > summary {
+  margin-bottom: 10px;
+}
+@media (max-width: 1279px) {
+  .grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .return-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 767px) {
+  .grid-5 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 479px) {
+  .grid-5,
+  .return-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Charts (UI05). Marks carry the series colours; all text uses text tokens.
+   --------------------------------------------------------------------------- */
+.viz {
+  margin: 0;
+}
+.viz-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 20px;
+  align-items: baseline;
+  margin-bottom: 8px;
+}
+.viz-title {
+  font-weight: 600;
+}
+.viz-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.viz-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+/* When the chart is wider than the screen it scrolls, starting at the newest periods on the right. */
+.viz-scroll {
+  overflow-x: auto;
+  direction: rtl;
+}
+.viz-scroll > .viz-svg {
+  direction: ltr;
+}
+/* Scaled with the card, but capped so its text stays near 13–14 px on wide and ultrawide screens.
+   Narrow screens scroll sideways instead of shrinking the text further. */
+.viz-svg {
+  display: block;
+  width: 100%;
+  min-width: 680px;
+  max-width: 980px;
+  margin-inline: auto;
+  height: auto;
+  font-variant-numeric: tabular-nums;
+}
+.viz-grid {
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+.viz-base {
+  stroke: var(--outline);
+  stroke-width: 1;
+}
+.viz-tick,
+.viz-end {
+  fill: var(--text-2);
+  font-size: 13px;
+}
+.viz-line-1,
+.viz-line-2 {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.viz-line-1 {
+  stroke: var(--series-1);
+}
+.viz-line-2 {
+  stroke: var(--series-2);
+}
+.viz-dot-1,
+.viz-dot-2 {
+  stroke: var(--surface);
+  stroke-width: 2;
+  paint-order: stroke;
+}
+.viz-dot-1 {
+  fill: var(--series-1);
+}
+.viz-dot-2 {
+  fill: var(--series-2);
+}
+.viz-band {
+  fill: transparent;
+}
+.viz-hit:hover .viz-band,
+.viz-hit:focus-visible .viz-band {
+  fill: var(--nav-bg);
+  fill-opacity: 0.5;
+}
+.viz-hit:focus-visible {
+  outline: none;
+}
+.viz-hit:focus-visible .viz-band {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.viz-tip {
+  visibility: hidden;
+  pointer-events: none;
+}
+.viz-hit:hover .viz-tip,
+.viz-hit:focus-visible .viz-tip {
+  visibility: visible;
+}
+.viz-cross {
+  stroke: var(--outline);
+  stroke-width: 1;
+}
+.viz-tip-box {
+  fill: var(--surface);
+  stroke: var(--divider);
+  stroke-width: 1;
+}
+.viz-tip-title {
+  fill: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+.viz-tip-text {
+  fill: var(--text);
+  font-size: 12px;
+}
+@media (forced-colors: active) {
+  .viz-line-1,
+  .viz-line-2 {
+    stroke: CanvasText;
+  }
+  .viz-dot-1,
+  .viz-dot-2 {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+}
+
 @media print {
   :root,
   :root[data-theme] {
@@ -1437,6 +1661,8 @@ details.panel > .panel-body {
     --divider: #dfe6ef;
     --outline: #7b8fa5;
     --accent: #0084dd;
+    --series-1: #0084dd;
+    --series-2: #00a39a;
     --btn-fg: #ffffff;
     --btn-bg: #0069b4;
     --nav-fg: #0069b4;

@@ -24,6 +24,7 @@ import { createSite } from "@/domain/operations";
 import { addCustomerRate } from "@/domain/rates";
 import { changeWorkslipStatus, getWorkslip, listApprovedUnbilled } from "@/domain/workslips";
 import { addDays } from "@/lib/dates";
+import { withTx } from "@/lib/db";
 import {
   ago,
   approved,
@@ -324,15 +325,23 @@ describe("issue checks (I02, I03, T01, T02)", async () => {
   it("does not issue into a locked GST/HST period", async () => {
     const ws = await approved(ctx, f, f.own07, ago(1));
     const id = await draftWith(ctx, f.customer, [ws]);
-    await db().exec(sql`
-      UPDATE tax_reporting_period SET status = 'locked'
-      WHERE company_id = ${ctx.companyId} AND ${today}::date BETWEEN start_date AND end_date`);
+    // Since v0.5 only approving a return locks a period, and only an ended one. This test forces the
+    // current period's status with the period triggers switched off for its own transaction, to
+    // prove the sales tax trigger still refuses an invoice in a locked period.
+    const setStatus = (status: "open" | "locked") =>
+      withTx(async (tx) => {
+        await tx.exec(sql`SET LOCAL session_replication_role = replica`);
+        await tx.exec(sql`
+          UPDATE tax_reporting_period SET status = ${status},
+            locked_at = CASE WHEN ${status} = 'locked' THEN now() END,
+            locked_by = CASE WHEN ${status} = 'locked' THEN ${ctx.userId} END
+          WHERE company_id = ${ctx.companyId} AND ${today}::date BETWEEN start_date AND end_date`);
+      });
+    await setStatus("locked");
     try {
       await expect(issueInvoice(ctx, id, { revision: await revisionOf(id) })).rejects.toThrow(/locked/);
     } finally {
-      await db().exec(sql`
-        UPDATE tax_reporting_period SET status = 'open'
-        WHERE company_id = ${ctx.companyId} AND ${today}::date BETWEEN start_date AND end_date`);
+      await setStatus("open");
     }
   });
 });

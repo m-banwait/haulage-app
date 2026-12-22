@@ -11,6 +11,7 @@ import { Badge, EmptyState, Forbidden, Notice, PageHeader } from "@/components/u
 import { getTaxProfile, listFrequencies, listPeriods, listTaxRates, setupIssues } from "@/domain/tax";
 import { listActiveMemberNames } from "@/domain/users";
 import { addDays, formatDate, todayIn } from "@/lib/dates";
+import { keepUntil } from "@/lib/gstReturn";
 import { findGaps, fiscalYearEnd } from "@/lib/taxCalendar";
 import { can } from "@/server/context";
 import { requireCtx } from "@/server/session";
@@ -40,8 +41,8 @@ function pct(rate: string) {
   return `${(Number(rate) * 100).toFixed(3).replace(/\.?0+$/, "")}%`;
 }
 
-/** Settings → GST/HST and Finance → GST/HST (T01). Configuration only — nothing is calculated or filed in v0.1. */
-export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settings/gst-hst" }) {
+/** Settings → GST/HST (T01): registration, method, frequency, periods and rates. Returns are prepared in GST/HST returns. */
+export async function GstHstPage() {
   const ctx = await requireCtx();
   if (!can(ctx, "tax.configure")) return <Forbidden what="GST/HST settings" />;
   const today = todayIn(ctx.timezone);
@@ -76,11 +77,11 @@ export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settin
     <>
       <PageHeader
         title="GST/HST"
-        crumbs={basePath === "/settings/gst-hst" ? [{ href: "/settings", label: "Settings" }] : undefined}
+        crumbs={[{ href: "/settings", label: "Settings" }]}
         subtitle="Ontario, CAD. HST is recorded when an invoice is issued. Returns are not filed or paid from the app."
         actions={
-          <Link className="btn" href="/gst-hst/sales-tax">
-            Sales tax register
+          <Link className="btn" href="/gst-hst">
+            GST/HST returns
           </Link>
         }
       />
@@ -246,6 +247,13 @@ export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settin
               options={members.map((m) => ({ value: m.user_id, label: m.name }))}
               placeholder="No reviewer"
             />
+            <TextField
+              name="retention_years"
+              label="Keep tax records for (years)"
+              inputMode="numeric"
+              defaultValue={profile.retention_years}
+              hint="At least 6 years after the end of the fiscal year a period falls in. Longer if your accountant says so."
+            />
           </div>
           <div className="form-actions">
             <SubmitButton>Save GST/HST settings</SubmitButton>
@@ -360,6 +368,7 @@ export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settin
                   <th scope="col">Filing due</th>
                   <th scope="col">Payment due</th>
                   <th scope="col">Status</th>
+                  <th scope="col">Keep records until</th>
                   <th scope="col">Deadlines</th>
                 </tr>
               </thead>
@@ -369,13 +378,31 @@ export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settin
                   return (
                     <tr key={p.id} className={isCurrent ? "row-selected" : undefined}>
                       <td className="nowrap">
-                        {formatDate(p.start_date)} – {formatDate(p.end_date)}
+                        {p.start_date <= today ? (
+                          <Link href={`/gst-hst/${p.id}`}>
+                            {formatDate(p.start_date)} – {formatDate(p.end_date)}
+                          </Link>
+                        ) : (
+                          <>
+                            {formatDate(p.start_date)} – {formatDate(p.end_date)}
+                          </>
+                        )}
                         {isCurrent ? <div className="meta">Current period</div> : null}
                       </td>
                       <td>{FREQ_LABEL[p.frequency]}</td>
                       <td className="nowrap">{formatDate(p.filing_due_date)}</td>
                       <td className="nowrap">{formatDate(p.payment_due_date)}</td>
                       <td>{p.status === "open" ? <Badge>Open</Badge> : <Badge tone="info">Locked</Badge>}</td>
+                      <td className="nowrap">
+                        {formatDate(
+                          keepUntil(
+                            p.end_date,
+                            profile.fiscal_year_end_month,
+                            profile.fiscal_year_end_day,
+                            profile.retention_years,
+                          ),
+                        )}
+                      </td>
                       <td>
                         {p.status === "open" ? (
                           <details className="panel">

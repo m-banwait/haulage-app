@@ -167,10 +167,10 @@ draft**. Its tickets become free to bill again.
 
 ### Sales tax
 
-**GST/HST → Sales tax register** lists the HST on every invoice and credit note, by reporting period.
-It also lists HST on money a customer paid before the work was invoiced (see "Money paid in
-advance" below). Choose **Export CSV** to give it to your accountant. Filing the return itself
-arrives in v0.5.
+Each GST/HST return has a **Sales** tab listing the HST on every invoice and credit note in that
+reporting period. It also lists HST on money a customer paid before the work was invoiced (see
+"Money paid in advance" below). Choose **Export CSV** to give it to your accountant. See
+"GST/HST returns" below.
 
 ### An invoice that has payments
 
@@ -327,6 +327,58 @@ proposed for payment again.
   draft, approved and paid. Administrators and Finance also see the margin.
 - Each truck has a **Driver or broker costs** tab, and each driver's and broker's page shows their
   pay and bills.
+
+## GST/HST returns
+
+The app prepares each GST/HST return from the invoices, credit notes, advances and input tax
+credits already recorded, plus anything you add from outside the app. **It never files a return or
+pays the CRA.** You do that yourself, then record it here. Only the Administrator and Finance roles
+see returns. Find them under **Finance → GST/HST**.
+
+### Before your first real return
+
+1. **Settings → GST/HST**: check the legal name, the GST/HST account number, the filing frequency
+   and the fiscal year-end. Set **Method** to **Regular method** and enter the date it was
+   confirmed. The app prepares the regular method only. If you use the Quick Method, the return
+   page says so, and you prepare that return with your accountant.
+2. On the same page, **Keep tax records for (years)** is 6 by default. Change it only if your
+   accountant says so.
+
+### Close a period
+
+1. Open **Finance → GST/HST**. The list shows every period, its status and when it is due. The
+   chart shows the GST/HST you charged and the credits you claimed for the last 12 periods.
+2. Open the oldest period marked **To close**. The **Worksheet** tab shows the CRA lines 101 to
+   115, and lists anything that must be done before you can approve.
+3. Open **Outside the app**. Add anything the return needs that is not in this app: other
+   revenue, GST/HST you paid on fuel, repairs or rent, instalments, or an adjustment from your
+   accountant. Attach the document or say where it is kept. You can also import a CSV file
+   (**Download template** shows the columns). Choose **Accept** on each entry once it is checked.
+4. Still on **Outside the app**, either enter your books' totals and choose **Mark reconciled**,
+   or tick the box and choose **Confirm none** if everything is already in the app.
+5. Open **Exceptions** and write a short note for each flagged entry, if there are any.
+6. Back on **Worksheet**, tick **I reviewed these figures** and choose **Approve and lock**. This
+   saves version 1 of the summary PDF and detail CSV and locks the period. Nothing is sent to the
+   CRA.
+7. File the return with the CRA (for example in My Business Account), or ask your accountant to.
+   Copy the figures from the Worksheet tab or the Summary PDF.
+8. On **Filing and payment**, choose **Record filing** with the date, how you filed and the CRA
+   confirmation number. When you pay the balance (or receive a refund), record that too.
+
+### Files for your accountant
+
+At the top of each return: **Summary PDF**, **Detail CSV** and **Evidence package** (a ZIP with
+both files, every attached document and an index). Before approval they are marked
+"PREVIEW - NOT FILED".
+
+### Mistakes
+
+- **Approved but not filed yet:** an Administrator can open **Filing and payment** and choose
+  **Unlock** with a reason. The old version stays in the history. Approving again makes version 2.
+- **Already filed:** the app never changes a filed return. A later credit note is reported in the
+  period it is issued. The **Previously reported** tab links it to the period where the original
+  was reported. If a filed return itself was wrong, your accountant amends it with the CRA.
+- **Wrong filing record:** use **Correct the filing record** with a reason.
 
 ## Where the data is
 

@@ -27,6 +27,7 @@ import {
   ThemeSwitch,
   UserMenu,
 } from "@/components/shell-client";
+import { canSeeReturns } from "@/domain/taxReturns";
 import { can } from "@/server/context";
 import { ctxFromViewer, requireViewer } from "@/server/session";
 
@@ -151,7 +152,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <NavLink href="/drivers" label="Drivers" icon={<Users size={18} aria-hidden />} />
             <NavLink href="/brokers" label="Brokers" icon={<Handshake size={18} aria-hidden />} />
           </nav>
-          {can(ctx, "reports.view") || can(ctx, "tax.configure") ? (
+          {can(ctx, "reports.view") || canSeeReturns(ctx) ? (
             <nav className="nav-group" aria-labelledby="nav-finance">
               <div className="nav-group-title" id="nav-finance">
                 Finance
@@ -159,7 +160,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               {can(ctx, "reports.view") ? (
                 <NavLink href="/reports" label="Reports" icon={<BarChart3 size={18} aria-hidden />} />
               ) : null}
-              {can(ctx, "tax.configure") ? (
+              {canSeeReturns(ctx) ? (
                 <NavLink href="/gst-hst" label="GST/HST" icon={<Receipt size={18} aria-hidden />} />
               ) : null}
             </nav>
