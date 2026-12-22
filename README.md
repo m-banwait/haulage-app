@@ -1,8 +1,9 @@
-# Haulage app — v0.2
+# Haulage app — v0.3
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
-manual workslips (tickets), review and approval, and invoicing with HST, PDFs and credit notes.
-Receipts, driver and broker bills, and the GST/HST return arrive in later versions.
+manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, and
+customer receipts applied ticket by ticket, with statements and aging. Driver and broker bills and the
+GST/HST return arrive in later versions.
 
 Everything runs on this computer only. Nothing is sent to the internet.
 
@@ -41,12 +42,17 @@ The demo company is **Ridgeline Haulage (Demo) Ltd.** All its people, trucks and
 
 | Email | Password | Can do |
 | --- | --- | --- |
-| admin@demo.test | haulage-demo | Everything, including settings, rates and invoices |
-| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates or invoices. |
-| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve, or see rates or invoices. |
+| admin@demo.test | haulage-demo | Everything, including settings, rates, invoices and receipts |
+| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates, invoices or receipts. |
+| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve, or see rates, invoices or receipts. |
 
-The demo company comes with one issued invoice (INV-1001, for Bluewater Paving) and one draft (for
-Stonebridge Aggregates).
+The demo company comes with one issued invoice (INV-1001, for Bluewater Paving), one draft (for
+Stonebridge Aggregates), and one receipt (RC-1001). The receipt pays part of INV-1001 and leaves
+$25.00 not yet applied.
+
+If you installed the app before v0.3, the demo has no receipt yet. Run
+`docker compose run --rm reset-demo` to reload the demo with it. This also removes anything you
+added to the demo company yourself, such as test tickets or trucks.
 
 ## Everyday commands
 
@@ -155,7 +161,84 @@ draft**. Its tickets become free to bill again.
 ### Sales tax
 
 **GST/HST → Sales tax register** lists the HST on every invoice and credit note, by reporting period.
-Choose **Export CSV** to give it to your accountant. Filing the return itself arrives in v0.5.
+It also lists HST on money a customer paid before the work was invoiced (see "Money paid in
+advance" below). Choose **Export CSV** to give it to your accountant. Filing the return itself
+arrives in v0.5.
+
+### An invoice that has payments
+
+To credit an invoice that customers have already paid money on, tick **Return the … already paid to
+its receipts as unapplied money** in the credit form. The money goes back to the receipts that paid
+it, ready to apply to the replacement invoice. A credit note is not a payment.
+
+## Receipts
+
+Only the Administrator and Finance roles can record receipts. Find them under **Billing → Receipts**.
+
+### Before your first real receipt
+
+Open **Settings → Receipts**:
+
+1. **Next receipt number**: for example, continue after your last paper receipt. Receipts start at
+   RC-1001.
+2. **Payment methods**: EFT, cheque, Interac e-Transfer, wire, cash and credit card are ready. Add
+   your own, or turn off the ones you never use.
+3. **Who may reverse or move posted money**: Administrators and Finance, or Administrators only.
+
+### Record money you received
+
+1. Choose **Record receipt**. You can also start from a customer's page or an invoice's page.
+2. Pick the customer. Their open tickets appear below, grouped by invoice.
+3. Enter the date received, the method, the cheque or transfer number, and the amount. You can
+   attach the customer's remittance (PDF or photo).
+4. Type the amount paid on each ticket in **Apply**. The app never spreads money over an invoice by
+   itself. To pay several tickets in full, tick them and choose **Fill selected**. Use the search
+   box to find an invoice, workslip, ticket or truck number.
+5. The panel on the right shows received, applied and unapplied money, and how many tickets end up
+   paid, partly paid or unpaid.
+6. Choose **Review receipt**, check the summary, then choose **Post receipt**. The receipt gets its
+   number, and a customer receipt PDF is saved.
+
+If the reference matches an earlier receipt, or the same customer paid the same amount on the same
+day, the app asks why this is a different payment before posting.
+
+### Money not applied to a ticket
+
+Money you do not apply to a ticket stays on the customer's account. **Receipts → Unapplied money**
+lists it. Open the receipt and choose **Apply money** when you know what it pays.
+
+Someone with the GST/HST review permission (Administrator or Finance) also decides what the
+unapplied money is: an advance for future work, a deposit held, or an overpayment. **Receipts →
+Needs a decision** lists receipts waiting for that decision. See the next section for the tax.
+
+### Money paid in advance
+
+When unapplied money is marked as an **advance for future work**, its HST is reported in the period
+it was received. When that money later pays an invoice, the app takes the HST already reported off
+again, in the invoice's period, so it is never reported twice. If that period is closed, the
+adjustment goes in the current period and is marked for review. A deposit or an overpayment has no HST until
+it pays an invoice.
+
+### Fix where money went
+
+Open the receipt. Under **Correct where the money went**, open the ticket and choose:
+
+- **Reverse**: takes some or all of the money off that ticket and back into the receipt's
+  unapplied money. Enter the effective date and a reason.
+- **Move to another ticket**: takes it off one ticket and puts it on another in one step.
+
+To undo a whole receipt, for example a bounced cheque, use **Reverse this receipt** at the bottom
+of the receipt page. Every correction keeps the original entries, and the customer receipt PDF gets
+a new version.
+
+### Statements and balances
+
+- A customer's page shows what they owe, their unapplied money, and their last receipts. Choose
+  **Statement** for a printable statement for any date range.
+- **Reports → Receipts and balances** shows customer aging on any date, unapplied money, receipts by
+  month and every allocation and reversal. Choose **Download CSV** for the aging.
+- Each invoice shows what is paid on each ticket. Each truck has a **Collections** tab, and each
+  workslip shows its customer payment.
 
 ## Where the data is
 
@@ -206,5 +289,5 @@ to `test-results/screenshots`.
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1 and v0.2 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
+See [STATUS.md](STATUS.md) for what v0.1, v0.2 and v0.3 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

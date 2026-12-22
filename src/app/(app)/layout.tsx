@@ -9,9 +9,11 @@ import {
   Settings,
   Truck,
   Users,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { receiptsNeedingDecision } from "@/domain/receipts";
 import { db, sql } from "@/lib/db";
 import { signOutAction } from "@/app/actions/session";
 import {
@@ -45,6 +47,10 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           )
         ).n
       : 0;
+
+  // Receipts with money not yet applied and not yet decided (T03).
+  const receiptCount = ctx ? await receiptsNeedingDecision(ctx) : 0;
+  const showReceipts = ctx ? can(ctx, "receipt.post") || can(ctx, "receipt.reverse") : false;
 
   const active = viewer.active;
   const sidebar = (
@@ -87,18 +93,28 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <NavLink href="/fleet" label="Fleet" icon={<Truck size={18} aria-hidden />} />
             <NavLink href="/customers" label="Customers" icon={<Contact size={18} aria-hidden />} />
           </nav>
-          {/* Billing: receipts (v0.3) and driver and broker bills (v0.4) join Invoices when released. */}
-          {can(ctx, "invoice.manage") ? (
+          {/* Billing: driver and broker bills (v0.4) join Invoices and Receipts when released. */}
+          {can(ctx, "invoice.manage") || showReceipts ? (
             <nav className="nav-group" aria-labelledby="nav-billing">
               <div className="nav-group-title" id="nav-billing">
                 Billing
               </div>
-              <NavLink
-                href="/invoices"
-                label="Invoices"
-                icon={<FileText size={18} aria-hidden />}
-                count={draftCount}
-              />
+              {can(ctx, "invoice.manage") ? (
+                <NavLink
+                  href="/invoices"
+                  label="Invoices"
+                  icon={<FileText size={18} aria-hidden />}
+                  count={draftCount}
+                />
+              ) : null}
+              {showReceipts ? (
+                <NavLink
+                  href="/receipts"
+                  label="Receipts"
+                  icon={<Wallet size={18} aria-hidden />}
+                  count={receiptCount}
+                />
+              ) : null}
             </nav>
           ) : null}
           <nav className="nav-group" aria-labelledby="nav-directory">

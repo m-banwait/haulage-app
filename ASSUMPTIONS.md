@@ -112,6 +112,61 @@ These are pilot defaults from the workplan. All can be changed later.
 - **Demo:** the demo company includes one issued invoice (INV-1001, Bluewater Paving, recorded as
   emailed to a `.test` address; nothing is actually sent) and one draft for Stonebridge Aggregates.
 
+## Receipts (v0.3)
+
+These are pilot defaults from the workplan. All can be changed later.
+
+- **Who:** Administrator and Finance record receipts and apply unapplied money. Reversing or moving
+  posted money needs its own permission. Settings → Receipts can limit it to Administrators; the
+  default allows Finance too. Clerks and reviewers do not see receipts.
+- **Numbers:** RC-1001 onward, per company, given when a receipt is posted. The next number can be
+  raised in Settings → Receipts but never set back over numbers already used.
+- **Currency:** CAD only. A receipt pays only its own customer's tickets.
+- **Dates:** the received date cannot be in the future. Money applied when the receipt is posted
+  counts from the received date; money applied later counts from the day it is applied. A reversal
+  can be dated back, but not before the money was applied, and not in the future.
+- **Possible duplicates:** a reference used before for the same company (ignoring case and spaces),
+  or the same customer, date and amount, needs a written reason before posting.
+- **Exact tickets:** money is always applied to the exact issued invoice line of a ticket, never to
+  an invoice as a whole. Nothing is spread automatically. **Fill selected** fills only the tickets
+  you tick, in the order shown, up to the amount received.
+- **Checks at posting:** the balances are checked again while the tickets are locked. If someone
+  else paid a ticket in the meantime, the receipt is not posted, the ticket is marked, and its new
+  balance is shown. Your typed amounts are kept.
+- **Unapplied money** stays on the receipt for that customer. It must be classified by someone with
+  the GST/HST review permission:
+  - **Advance for future work:** HST is reported in the period the money was received, at the HST
+    rate on that date (none for customers whose rule is zero-rated or exempt). This choice is final.
+    When the money later pays a ticket, that HST is taken off again in the invoice's period, so the
+    invoice's own HST is not reported twice. It must be the same tax rule as the advance.
+  - **Deposit held** or **overpayment:** no HST until the money pays an invoice.
+  - If a received date's period is already locked, the HST goes in today's period with a "Review:"
+    note.
+- **Taking advance money off a ticket** puts that HST deduction back in proportion. When an advance
+  is reversed while HST from it is still reported, a tax reviewer decides whether to keep or cancel
+  that HST.
+- **Corrections:** a posted receipt and its allocations are never edited or deleted. Reversals and
+  moves are added beside them with the user, reason and date. A move is one reversal and one new
+  allocation saved together, dated today. Reversing a whole receipt (for example, a returned cheque)
+  first takes its money off every ticket, then cancels the receipt.
+- **Crediting a paid invoice:** the credit form asks to return the money first. That money goes back
+  to its receipts as unapplied money, ready for the replacement invoice.
+- **Balances:** a ticket is paid, partly paid or unpaid from the money applied to its invoice line.
+  An invoice is overdue when its due date has passed and money is still open. Aging buckets are
+  not yet due, 1–30, 31–60, 61–90 and over 90 days late, counted from the due date.
+- **Balances on a past date** count only money applied, and reversals effective, on or before that
+  date.
+- **Statement:** an opening balance, then invoices, credit notes, payments and returned payments in
+  date order. The closing balance equals open invoices less unapplied money. The default range is
+  the last 90 days.
+- **Customer receipt PDF:** version 1 is saved when the receipt is posted. Every later change adds a
+  new version, and all versions are kept.
+- **Payment methods:** EFT, Cheque, Interac e-Transfer, Wire transfer, Cash and Credit card are set
+  up for every company, including existing ones. Methods can be renamed or turned off, never
+  deleted.
+- **Demo:** the demo receipt RC-1001 pays part of INV-1001 for Bluewater Paving by EFT and leaves
+  $25.00 unapplied, waiting for a decision.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The
@@ -130,7 +185,10 @@ These are pilot defaults from the workplan. All can be changed later.
     saving the address at the same moment.
   - A demo reset removes the demo company's logo along with its other data.
 - The **Billing** menu group shows **Invoices** (with the number of drafts) to people who can make
-  invoices. Receipts and bills join it in v0.3–v0.4. Overview adds an Invoicing card: invoiced this
-  month, and approved work not yet invoiced.
+  invoices, and **Receipts** (with the number waiting for a decision) to people who can record
+  receipts. Bills join it in v0.4. Overview adds an Invoicing and receipts card: invoiced and
+  received this month, open invoices, unapplied money, and approved work not yet invoiced.
+- On the receipt screen on a phone, the truck column is hidden, and below 480 px the remaining
+  column too, so the amount boxes stay on screen. The review step still shows what remains.
 - On the invoice builder, the ticket list combines date and ticket, and quantity and price, so the
   line total stays visible on 1024 px screens without scrolling sideways.

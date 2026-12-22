@@ -1662,3 +1662,188 @@ details.panel > .panel-body {
     position: static;
   }
 }
+
+/* ---------------------------------------------------------------- Receipts (v0.3) */
+/* Definition lists may group each term with its value in a div. */
+.kv > div {
+  display: contents;
+}
+.err-text {
+  color: var(--err-fg);
+}
+.ok-text {
+  color: var(--ok-fg);
+}
+.badge-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.card-note {
+  padding: 12px 20px;
+  margin: 0;
+}
+.card.flush > .filters {
+  padding: 12px 20px 0;
+}
+.inline-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.inline-row .field {
+  min-width: 180px;
+}
+.icon-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  min-height: 24px;
+  vertical-align: middle;
+  color: var(--text-2);
+}
+/* Stacked document links keep a 24px target (WCAG 2.5.8). */
+.doc-versions li + li {
+  margin-top: 8px;
+}
+.doc-versions li > a:first-child {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+/* UI03: header facts above the grid; money inputs keep their figures aligned. */
+.receipt-facts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.money-input {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.apply-input {
+  width: 116px;
+}
+.allocation-grid td .error {
+  display: block;
+  white-space: normal;
+  max-width: 180px;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--err-fg);
+}
+.allocation-grid .group-row th {
+  position: static;
+  text-align: left;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13.5px;
+  white-space: normal;
+  padding: 10px 12px;
+}
+.allocation-grid .group-title {
+  font-weight: 650;
+}
+.search-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 240px;
+  max-width: 420px;
+  color: var(--text-2);
+}
+.search-inline input {
+  flex: 1 1 auto;
+}
+.small-heading {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-2);
+  margin: 14px 0 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.after-counts li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.after-counts .dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+.dot-ok {
+  background: var(--ok-fg);
+}
+.dot-warn {
+  background: var(--warn-fg);
+}
+.dot-muted {
+  background: var(--outline);
+}
+.part-notes {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--warn-bg);
+  color: var(--warn-fg);
+}
+.part-notes p {
+  margin: 0;
+}
+.part-notes p + p {
+  margin-top: 4px;
+}
+.review-panel {
+  border: 2px solid var(--accent);
+}
+.allocation-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.allocation-actions h4 {
+  margin: 0;
+  font-size: 15px;
+}
+.preview-line {
+  margin: 0;
+}
+@media (max-width: 1279px) {
+  .receipt-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .allocation-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 767px) {
+  .receipt-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .apply-input {
+    width: 96px;
+  }
+  /* On a phone the truck column gives way so the amount boxes stay on screen. */
+  .allocation-grid thead th:nth-child(3),
+  .allocation-grid tbody td:nth-child(3) {
+    display: none;
+  }
+}
+@media (max-width: 479px) {
+  /* Remaining shows again on the review step; here the amount box comes first. */
+  .allocation-grid thead th:nth-child(6),
+  .allocation-grid tbody td:nth-child(6) {
+    display: none;
+  }
+  .allocation-grid th,
+  .allocation-grid td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+  .apply-input {
+    width: 88px;
+  }
+}

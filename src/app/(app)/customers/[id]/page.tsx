@@ -3,6 +3,8 @@ import Link from "next/link";
 import { setDirectoryStatusAction, updateCustomerAction } from "@/app/actions/directory";
 import { customerTaxRuleAction, customerTermsAction } from "@/app/actions/invoices";
 import { getCustomerBilling, TAX_TREATMENT_LABEL } from "@/domain/billingSettings";
+import { customerPosition, type CustomerPosition } from "@/domain/collections";
+import { listReceipts, type ReceiptSummary } from "@/domain/receipts";
 import { listInvoices } from "@/domain/invoices";
 import { getCustomer } from "@/domain/directory";
 import { listJobs } from "@/domain/operations";
@@ -41,12 +43,15 @@ export default async function CustomerPage({
   const c = await loadOr404(getCustomer(ctx, id));
   const billingAccess = can(ctx, "invoice.manage");
   const taxAccess = can(ctx, "tax.configure");
-  const [jobs, work, rates, invoices, billing] = await Promise.all([
+  const moneyAccess = can(ctx, "receipt.post") || can(ctx, "receipt.reverse");
+  const [jobs, work, rates, invoices, billing, position, receipts] = await Promise.all([
     listJobs(ctx, { customerId: c.id, includeArchived: true }),
     listWorkslips(ctx, { customerId: c.id }, { sort: "service_date", dir: "desc", limit: 15 }),
     can(ctx, "rates.view") ? listCustomerRates(ctx, { customerId: c.id }) : Promise.resolve(null),
     billingAccess ? listInvoices(ctx, { customerId: c.id }) : Promise.resolve(null),
     billingAccess || taxAccess ? getCustomerBilling(ctx, c.id) : Promise.resolve(null),
+    customerPosition(ctx, c.id),
+    moneyAccess ? listReceipts(ctx, { customerId: c.id }) : Promise.resolve(null),
   ]);
   const manage = can(ctx, "directory.manage");
   const address = [c.address_line1, c.address_line2, c.city, c.province, c.postal_code]
@@ -71,6 +76,11 @@ export default async function CustomerPage({
             {billingAccess && c.status === "active" ? (
               <Link className="btn" href={`/invoices/new?customer=${c.id}`}>
                 New invoice
+              </Link>
+            ) : null}
+            {can(ctx, "receipt.post") ? (
+              <Link className="btn" href={`/receipts/new?customer=${c.id}`}>
+                Record receipt
               </Link>
             ) : null}
             {manage ? (
@@ -214,6 +224,7 @@ export default async function CustomerPage({
         </div>
 
         <aside className="stack" style={{ gap: 18 }}>
+          {position ? <Balance customerId={c.id} position={position} receipts={receipts ?? []} /> : null}
           {billing ? (
             <CustomerBillingCards
               customerId={c.id}
@@ -278,6 +289,67 @@ export default async function CustomerPage({
         </aside>
       </div>
     </>
+  );
+}
+
+function Balance({
+  customerId,
+  position: p,
+  receipts,
+}: {
+  customerId: string;
+  position: CustomerPosition;
+  receipts: ReceiptSummary[];
+}) {
+  return (
+    <section className="card" aria-labelledby="balance-h">
+      <h2 id="balance-h">Balance</h2>
+      <dl className="totals">
+        <div>
+          <dt>Open invoices ({p.openInvoices})</dt>
+          <dd>{formatCents(p.open)}</dd>
+        </div>
+        <div>
+          <dt>Of which overdue</dt>
+          <dd className={p.overdue > 0 ? "err-text" : undefined}>{formatCents(p.overdue)}</dd>
+        </div>
+        <div>
+          <dt>Unapplied money</dt>
+          <dd>{p.unapplied ? formatCents(-p.unapplied) : formatCents(0)}</dd>
+        </div>
+        <div className="totals-grand">
+          <dt>Balance owing</dt>
+          <dd>{formatCents(p.balance)}</dd>
+        </div>
+      </dl>
+      {p.lastReceipt ? (
+        <p className="small">
+          Last payment: <Link href={`/receipts/${p.lastReceipt.id}`}>{p.lastReceipt.number}</Link>,{" "}
+          {formatCents(p.lastReceipt.amount)} on {formatDate(p.lastReceipt.received_on)}
+        </p>
+      ) : (
+        <p className="small">No payments recorded yet.</p>
+      )}
+      {receipts.length ? (
+        <ul className="plain-list">
+          {receipts.slice(0, 5).map((r) => (
+            <li key={r.id}>
+              <Link href={`/receipts/${r.id}`}>{r.number}</Link> · {formatDate(r.received_on)} ·{" "}
+              {r.status === "reversed" ? "reversed" : formatCents(r.amount)}
+              {r.unapplied > 0 ? <div className="meta">{formatCents(r.unapplied)} unapplied</div> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <div className="form-actions">
+        <Link className="btn" href={`/customers/${customerId}/statement`}>
+          Statement
+        </Link>
+        <Link className="btn btn-ghost" href={`/receipts?customer=${customerId}`}>
+          All receipts
+        </Link>
+      </div>
+    </section>
   );
 }
 

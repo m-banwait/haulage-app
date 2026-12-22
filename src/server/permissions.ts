@@ -13,10 +13,10 @@ export const PERMISSIONS = [
   "tax.configure", // GST/HST settings and contractor registration records
   "reports.view", // operational reports and work register export
   "audit.view", // company change history
-  // Reserved for later versions (no screens in v0.1): billing, collection, bill approval,
-  // settlement, tax review and period close stay separate permissions.
+  // Billing, collection, bill approval, settlement, tax review and period close stay separate.
   "invoice.manage",
-  "receipt.post",
+  "receipt.post", // record receipts and apply money to tickets
+  "receipt.reverse", // reverse or move posted money (Settings → Receipts can limit it to Administrators)
   "bill.approve",
   "settlement.record",
   "tax.review",
@@ -48,7 +48,7 @@ export const ROLES: Record<RoleKey, { label: string; description: string; permis
   },
   finance: {
     label: "Finance",
-    description: "See and manage customer prices and pay rates, GST/HST setup and the change history.",
+    description: "Prices and pay rates, invoices, receipts, GST/HST setup and the change history.",
     permissions: [
       "rates.view",
       "rates.manage",
@@ -57,6 +57,7 @@ export const ROLES: Record<RoleKey, { label: string; description: string; permis
       "audit.view",
       "invoice.manage",
       "receipt.post",
+      "receipt.reverse",
       "bill.approve",
       "settlement.record",
       "tax.review",

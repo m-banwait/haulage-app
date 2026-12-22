@@ -9,6 +9,7 @@ import {
   removeLineAction,
   replaceInvoiceAction,
 } from "@/app/actions/invoices";
+import { invoiceCollection, type InvoiceCollection } from "@/domain/collections";
 import { listJobs } from "@/domain/operations";
 import {
   billableTickets,
@@ -38,6 +39,7 @@ import {
   termsLabel,
   TotalsBlock,
 } from "@/components/invoice-parts";
+import { CollectionBadge } from "@/components/receipt-parts";
 import { TicketPicker, type PickerRow } from "@/components/ticket-picker";
 import { Badge, Dash, Forbidden, Notice, PageHeader } from "@/components/ui";
 import type { Ctx } from "@/server/context";
@@ -58,6 +60,7 @@ const HISTORY_LABEL: Record<string, string> = {
   "invoice.issue": "Issued",
   "invoice.delivered": "Delivery recorded",
   "invoice.credit": "Credited in full",
+  "receipt.return_for_credit": "Payments returned to their receipts",
 };
 
 export default async function InvoicePage({
@@ -72,11 +75,9 @@ export default async function InvoicePage({
   const { id } = await params;
   const sp = await readParams(searchParams);
   const d = await loadOr404(getInvoice(ctx, id));
-  return d.invoice.status === "draft" ? (
-    <DraftView ctx={ctx} d={d} sp={sp} />
-  ) : (
-    <DocumentView ctx={ctx} d={d} sp={sp} />
-  );
+  if (d.invoice.status === "draft") return <DraftView ctx={ctx} d={d} sp={sp} />;
+  const money = await invoiceCollection(ctx, d.invoice.id);
+  return <DocumentView ctx={ctx} d={d} sp={sp} money={money} />;
 }
 
 // ---------------------------------------------------------------------------------- Draft (UI02)
@@ -460,10 +461,12 @@ function DocumentView({
   ctx,
   d,
   sp,
+  money,
 }: {
   ctx: Ctx;
   d: InvoiceDetail;
   sp: Record<string, string | undefined>;
+  money: InvoiceCollection | null;
 }) {
   const inv = d.invoice;
   const title = inv.number ?? "Discarded draft";
@@ -567,11 +570,13 @@ function DocumentView({
               </div>
             ) : null}
           </section>
+          {money && inv.status === "issued" ? <PaidByTicket d={d} money={money} /> : null}
           <History ctx={ctx} d={d} />
         </div>
         <aside className="stack" style={{ gap: 18 }}>
+          {money ? <Payments ctx={ctx} d={d} money={money} /> : null}
           {inv.status !== "discarded" ? <Delivery ctx={ctx} d={d} /> : null}
-          {inv.status === "issued" ? <Credit d={d} /> : null}
+          {inv.status === "issued" ? <Credit d={d} applied={money?.applied ?? 0} /> : null}
           {d.creditNote ? (
             <section className="card" aria-labelledby="cn-h">
               <h2 id="cn-h">Credit note</h2>
@@ -681,7 +686,123 @@ function Delivery({ ctx, d }: { ctx: Ctx; d: InvoiceDetail }) {
   );
 }
 
-function Credit({ d }: { d: InvoiceDetail }) {
+function Payments({ ctx, d, money }: { ctx: Ctx; d: InvoiceDetail; money: InvoiceCollection }) {
+  const inv = d.invoice;
+  return (
+    <section className="card" aria-labelledby="payments-h">
+      <h2 id="payments-h">Customer payments</h2>
+      {inv.status === "issued" ? (
+        <>
+          <p>
+            <CollectionBadge status={money.status} overdue={money.overdue} />
+            {money.overdue ? <span className="meta"> {money.daysOverdue} days past due</span> : null}
+          </p>
+          <dl className="totals">
+            <div>
+              <dt>Invoice total</dt>
+              <dd>{formatCents(money.gross)}</dd>
+            </div>
+            <div>
+              <dt>Paid</dt>
+              <dd>{formatCents(money.applied)}</dd>
+            </div>
+            <div className="totals-grand">
+              <dt>Open</dt>
+              <dd>{formatCents(money.open)}</dd>
+            </div>
+          </dl>
+        </>
+      ) : (
+        <p className="small">
+          This invoice was credited. Money once applied to it was returned to its receipts.
+        </p>
+      )}
+      {money.receipts.length ? (
+        <ul className="plain-list">
+          {money.receipts.map((r) => (
+            <li key={r.receipt_id}>
+              <Link href={`/receipts/${r.receipt_id}`}>{r.number}</Link> · {formatDate(r.received_on)} ·{" "}
+              {formatCents(r.applied)}
+              <div className="meta">
+                {r.method_name}
+                {r.reference ? ` · ${r.reference}` : ""}
+                {r.applied === 0 ? " · returned" : ""}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : inv.status === "issued" ? (
+        <p className="meta">No payment recorded yet.</p>
+      ) : null}
+      {inv.status === "issued" && money.open > 0 && can(ctx, "receipt.post") ? (
+        <div className="form-actions">
+          <Link
+            className="btn btn-primary"
+            href={`/receipts/new?customer=${inv.customer_id}&q=${encodeURIComponent(inv.number ?? "")}`}
+          >
+            Record receipt
+          </Link>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function PaidByTicket({ d, money }: { d: InvoiceDetail; money: InvoiceCollection }) {
+  return (
+    <section className="card flush" aria-labelledby="paid-h">
+      <div className="card-header">
+        <h2 id="paid-h">Paid by ticket</h2>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Workslip · ticket</th>
+              <th scope="col">Truck</th>
+              <th scope="col">Payment</th>
+              <th scope="col" className="num">
+                Total
+              </th>
+              <th scope="col" className="num">
+                Paid
+              </th>
+              <th scope="col" className="num">
+                Open
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {d.lines.map((l) => {
+              const c = money.lines[l.id];
+              if (!c) return null;
+              return (
+                <tr key={l.id}>
+                  <td className="cell-links">
+                    <Link href={`/workslips/${l.workslip_id}`}>{l.workslip_number}</Link>
+                    <div className="meta">Ticket {l.ticket_reference}</div>
+                  </td>
+                  <td>{l.unit_number}</td>
+                  <td>
+                    <CollectionBadge status={c.status} />
+                  </td>
+                  <td className="num">{formatCents(l.amounts?.gross ?? 0)}</td>
+                  <td className="num">{formatCents(c.applied)}</td>
+                  <td className="num">{formatCents(c.open)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="meta card-note">
+        Customer payment status only. Whether a driver or broker has been paid is shown on their bills.
+      </p>
+    </section>
+  );
+}
+
+function Credit({ d, applied }: { d: InvoiceDetail; applied: number }) {
   const inv = d.invoice;
   return (
     <section className="card" aria-labelledby="credit-h">
@@ -701,6 +822,13 @@ function Credit({ d }: { d: InvoiceDetail }) {
             <input type="hidden" name="id" value={inv.id} />
             <input type="hidden" name="revision" value={inv.revision} />
             <TextAreaField name="reason" label="Reason (printed on the credit note)" required rows={2} />
+            {applied > 0 ? (
+              <CheckboxField
+                name="return_money"
+                label={`Return the ${formatCents(applied)} already paid to its receipts as unapplied money`}
+                hint="A credit note is not a payment. The money stays with the customer's receipts, ready to apply to the replacement invoice."
+              />
+            ) : null}
             <CheckboxField
               name="replace"
               label="Start a replacement invoice with the same tickets"

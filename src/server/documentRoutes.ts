@@ -12,7 +12,8 @@ export async function routeCtx(): Promise<Ctx | Response> {
 export function routeError(err: unknown): Response {
   const e = toAppError(err);
   if (e.code === "not_found") return new Response("Not found", { status: 404 });
-  if (e.code === "forbidden") return new Response("You do not have access to invoices.", { status: 403 });
+  if (e.code === "forbidden")
+    return new Response(e.message || "You do not have access to this document.", { status: 403 });
   if (e.code === "validation" || e.code === "conflict") return new Response(e.message, { status: 409 });
   console.error(err);
   return new Response("The document could not be produced. Try again.", { status: 500 });

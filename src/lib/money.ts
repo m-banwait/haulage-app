@@ -81,3 +81,45 @@ export function formatPrice(price: string | null | undefined): string {
 export function formatTaxRate(rate: string | number): string {
   return `${new Money(rate).times(100).toDecimalPlaces(3).toString()}%`;
 }
+
+const MONEY_INPUT_RE = /^\d{1,10}(\.\d{0,2})?$/;
+
+/**
+ * A typed amount ("1,234.50", "$96", "0.5") as integer cents, using text arithmetic only, so the
+ * screen and the server read every amount the same way. Empty → null; not an amount → "invalid".
+ * Negative amounts and more than two decimals are invalid.
+ */
+export function parseMoneyInput(input: unknown): number | null | "invalid" {
+  if (input === null || input === undefined) return null;
+  if (typeof input === "number") input = String(input);
+  if (typeof input !== "string") return "invalid";
+  const s = input.trim().replace(/^\$/, "").replace(/[,\s]/g, "");
+  if (s === "") return null;
+  if (!MONEY_INPUT_RE.test(s)) return "invalid";
+  const [whole, frac = ""] = s.split(".");
+  const cents = Number(whole) * 100 + Number(frac.padEnd(2, "0"));
+  return Number.isSafeInteger(cents) ? cents : "invalid";
+}
+
+/** Cents as a plain amount for an input box: 56500 → "565.00". */
+export function centsToInput(cents: number): string {
+  const sign = cents < 0 ? "-" : "";
+  const c = Math.abs(cents);
+  return `${sign}${Math.floor(c / 100)}.${String(c % 100).padStart(2, "0")}`;
+}
+
+/** The tax inside a tax-included amount: $113.00 at 13% → $13.00 (the rest is the base). */
+export function includedTax(grossCents: number, taxRate: string): number {
+  const base = toCents(new Money(grossCents).dividedBy(100).dividedBy(new Money(taxRate).plus(1)));
+  return grossCents - base;
+}
+
+/** part × numerator ÷ total, rounded half up to a whole cent (exact for large amounts). */
+export function proportionOf(part: number, numerator: number, total: number): number {
+  if (total === 0) return 0;
+  return new Money(part)
+    .times(numerator)
+    .dividedBy(total)
+    .toDecimalPlaces(0, Decimal.ROUND_HALF_UP)
+    .toNumber();
+}

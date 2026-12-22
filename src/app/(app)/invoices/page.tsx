@@ -1,11 +1,13 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import { unbilledByCustomer } from "@/domain/billingReports";
+import { invoiceCollections } from "@/domain/collections";
 import { listCustomers } from "@/domain/directory";
 import { listCreditNotes, listInvoices, type InvoiceStatus } from "@/domain/invoices";
 import { addDays, compareDates, formatDate, instantToZoned, todayIn } from "@/lib/dates";
 import { formatCents, sumAmounts } from "@/lib/money";
 import { InvoiceStatusBadge } from "@/components/invoice-parts";
+import { CollectionBadge } from "@/components/receipt-parts";
 import { Badge, Dash, EmptyState, Forbidden, Notice, PageHeader, Tabs, withParams } from "@/components/ui";
 import { can } from "@/server/context";
 import { readParams, type SearchParams } from "@/server/page";
@@ -36,6 +38,14 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
   const unbilledTickets = unbilled.reduce((s, r) => s + r.tickets - r.on_drafts, 0);
   const rows = view === "draft" ? drafts : view === "issued" ? issued : view === "credited" ? credited : [];
   const hasFilters = Boolean(params.customer || params.from || params.to);
+  const money =
+    view === "issued"
+      ? await invoiceCollections(
+          ctx,
+          rows.map((r) => r.id),
+        )
+      : {};
+  const showMoney = view === "issued" && (can(ctx, "receipt.post") || can(ctx, "receipt.reverse"));
   const tabs = [
     { key: "draft", label: "Drafts", count: drafts.length },
     { key: "issued", label: "Issued", count: issued.length },
@@ -241,6 +251,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
                     <th scope="col" className="num">
                       Total (CAD)
                     </th>
+                    {showMoney ? (
+                      <th scope="col" className="num">
+                        Open
+                      </th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
@@ -274,7 +289,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
                         </td>
                       )}
                       <td>
-                        <InvoiceStatusBadge status={i.status as InvoiceStatus} />
+                        {showMoney && money[i.id] ? (
+                          <CollectionBadge status={money[i.id]!.status} overdue={money[i.id]!.overdue} />
+                        ) : (
+                          <InvoiceStatusBadge status={i.status as InvoiceStatus} />
+                        )}
                       </td>
                       <td className="num">{i.totals ? formatCents(i.totals.net) : <Dash />}</td>
                       <td className="num">{i.totals ? formatCents(i.totals.tax) : <Dash />}</td>
@@ -282,6 +301,9 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
                         {i.totals ? <strong>{formatCents(i.totals.gross)}</strong> : <Dash />}
                         {view === "draft" && !i.totals ? <div className="meta">Needs prices</div> : null}
                       </td>
+                      {showMoney ? (
+                        <td className="num">{money[i.id] ? formatCents(money[i.id]!.open) : <Dash />}</td>
+                      ) : null}
                     </tr>
                   ))}
                 </tbody>
@@ -299,6 +321,11 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
                           <td className="num">
                             <strong>{formatCents(t.gross)}</strong>
                           </td>
+                          {showMoney ? (
+                            <td className="num">
+                              {formatCents(rows.reduce((x, r) => x + (money[r.id]?.open ?? 0), 0))}
+                            </td>
+                          ) : null}
                         </>
                       );
                     })()}
@@ -311,7 +338,7 @@ export default async function InvoicesPage({ searchParams }: { searchParams: Sea
       )}
       <p className="meta">
         Amounts in Canadian dollars. Issued and credited invoices are dated by invoice date; drafts by the day
-        they were started. Collection of payments arrives in a later version.
+        they were started. Payment status counts receipts applied to each ticket; record payments in Receipts.
       </p>
     </>
   );

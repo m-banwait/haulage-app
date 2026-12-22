@@ -1,6 +1,6 @@
 import { Download } from "lucide-react";
 import Link from "next/link";
-import { registerPeriods, salesTaxRegister } from "@/domain/billingReports";
+import { REGISTER_EVENT_LABEL, registerPeriods, salesTaxRegister } from "@/domain/billingReports";
 import { formatDate, todayIn } from "@/lib/dates";
 import { formatCents, formatTaxRate } from "@/lib/money";
 import { Badge, EmptyState, Forbidden, Notice, PageHeader } from "@/components/ui";
@@ -161,7 +161,7 @@ export default async function SalesTaxRegisterPage({ searchParams }: { searchPar
                   <h2 id="entries-h">Entries</h2>
                 </div>
                 {reg.rows.length === 0 ? (
-                  <div className="empty">No invoices or credit notes in this period yet.</div>
+                  <div className="empty">No invoices, credit notes or advances in this period yet.</div>
                 ) : (
                   <div className="table-wrap tall">
                     <table>
@@ -185,19 +185,41 @@ export default async function SalesTaxRegisterPage({ searchParams }: { searchPar
                           <tr key={r.id}>
                             <td className="nowrap">{formatDate(r.tax_date)}</td>
                             <td className="nowrap">
-                              <Link href={`/invoices/${r.invoice_id}`}>{r.document_number}</Link>
-                              {r.event_type === "credit_note" ? (
-                                <div className="meta">Credit for {r.invoice_number}</div>
-                              ) : null}
+                              {r.receipt_id ? (
+                                <>
+                                  <Link href={`/receipts/${r.receipt_id}`}>{r.document_number}</Link>
+                                  <div className="meta">
+                                    {REGISTER_EVENT_LABEL[r.event_type]}
+                                    {r.invoice_number ? ` · ${r.invoice_number}` : ""}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <Link href={`/invoices/${r.invoice_id}`}>{r.document_number}</Link>
+                                  {r.event_type === "credit_note" ? (
+                                    <div className="meta">Credit for {r.invoice_number}</div>
+                                  ) : null}
+                                </>
+                              )}
                             </td>
                             <td>{r.customer_name}</td>
                             <td>
-                              <Link href={`/workslips/${r.workslip_id}`}>{r.workslip_number}</Link>
-                              <div className="meta">
-                                {r.ticket_reference} · truck {r.unit_number}
-                              </div>
+                              {r.workslip_id ? (
+                                <>
+                                  <Link href={`/workslips/${r.workslip_id}`}>{r.workslip_number}</Link>
+                                  <div className="meta">
+                                    {r.ticket_reference} · truck {r.unit_number}
+                                  </div>
+                                </>
+                              ) : (
+                                <span className="meta">Paid before the work was invoiced</span>
+                              )}
                               {r.trigger_note.includes("Review:") ? (
-                                <Badge tone="warn">! Invoiced over 30 days after the work</Badge>
+                                <Badge tone="warn">
+                                  {r.event_type === "invoice_issued"
+                                    ? "! Invoiced over 30 days after the work"
+                                    : "! Reported in a later period"}
+                                </Badge>
                               ) : null}
                             </td>
                             <td

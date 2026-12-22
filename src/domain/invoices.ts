@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { addDays, compareDates, formatDate, todayIn } from "@/lib/dates";
 import { db, sql, withTx, type Db } from "@/lib/db";
-import { centsOf, formatTaxRate, lineAmounts, sumAmounts, type LineAmounts } from "@/lib/money";
+import { centsOf, formatCents, formatTaxRate, lineAmounts, sumAmounts, type LineAmounts } from "@/lib/money";
 import { audit } from "@/server/audit";
 import { requirePermission, type Ctx } from "@/server/context";
 import { renderBillingPdf, type BillingDocument, type DocTaxGroup } from "@/server/documents";
@@ -11,6 +11,8 @@ import { prepareGenerated, readStoredFile, writeStoredFile } from "@/server/stor
 import { checkbox, optDate, optInt, optText, parseInput, reqText, revisionField } from "@/server/validation";
 import { readBillingSettings, type TaxTreatment } from "./billingSettings";
 import { isUuid } from "./common";
+import { customerNow, issuerNow, logoBytes } from "./documentParties";
+import { appliedToInvoice, returnInvoiceMoney } from "./receipts";
 
 /**
  * v0.2 invoicing (I01–I04, T02, T03, T05).
@@ -1324,79 +1326,6 @@ export async function discardDraft(
 
 // ---------------------------------------------------------------------------------- Documents
 
-function addressLines(a: {
-  address_line1: string | null;
-  address_line2: string | null;
-  city: string | null;
-  province: string | null;
-  postal_code: string | null;
-}): string[] {
-  const cityLine = [[a.city, a.province].filter(Boolean).join(" "), a.postal_code].filter(Boolean).join("  ");
-  return [a.address_line1, a.address_line2, cityLine].filter((x): x is string => Boolean(x && x.trim()));
-}
-
-interface Issuer {
-  legalName: string;
-  tradeName: string | null;
-  address: string[];
-  gstNumber: string | null;
-  logoFileId: string | null;
-}
-
-async function issuerNow(tx: Db, companyId: string): Promise<Issuer> {
-  const c = await tx.one<{
-    legal_name: string;
-    trade_name: string | null;
-    address_line1: string | null;
-    address_line2: string | null;
-    city: string | null;
-    province: string | null;
-    postal_code: string | null;
-    gst_hst_account: string | null;
-    logo_file_id: string | null;
-  }>(sql`
-    SELECT c.legal_name, c.trade_name, c.address_line1, c.address_line2, c.city, c.province, c.postal_code,
-           p.gst_hst_account, c.logo_file_id
-    FROM company c LEFT JOIN company_tax_profile p ON p.company_id = c.id WHERE c.id = ${companyId}`);
-  return {
-    legalName: c.legal_name,
-    tradeName: c.trade_name && c.trade_name !== c.legal_name ? c.trade_name : null,
-    address: addressLines(c),
-    gstNumber: c.gst_hst_account,
-    logoFileId: c.logo_file_id,
-  };
-}
-
-async function customerNow(tx: Db, companyId: string, customerId: string) {
-  const c = await tx.one<{
-    name: string;
-    legal_name: string | null;
-    contact_name: string | null;
-    address_line1: string | null;
-    address_line2: string | null;
-    city: string | null;
-    province: string | null;
-    postal_code: string | null;
-  }>(sql`
-    SELECT name, legal_name, contact_name, address_line1, address_line2, city, province, postal_code
-    FROM customer WHERE company_id = ${companyId} AND id = ${customerId}`);
-  const lines = addressLines(c);
-  if (c.contact_name) lines.unshift(`Attn: ${c.contact_name}`);
-  return { name: c.legal_name || c.name, address: lines };
-}
-
-async function logoBytes(tx: Db, companyId: string, fileId: string | null): Promise<Buffer | null> {
-  if (!fileId) return null;
-  const f = await tx.maybeOne<{ storage_key: string; content_type: string }>(sql`
-    SELECT storage_key, content_type FROM stored_file WHERE company_id = ${companyId} AND id = ${fileId}`);
-  if (!f || !["image/png", "image/jpeg"].includes(f.content_type)) return null;
-  try {
-    return await readStoredFile(f.storage_key);
-  } catch {
-    return null;
-  }
-}
-
 function docLines(lines: InvoiceLineView[]) {
   return lines.map((l) => ({
     serviceDate: l.service_date,
@@ -1692,12 +1621,13 @@ async function insertReplacementDraft(tx: Db, ctx: Ctx, original: InvoiceRow): P
  * Cancels an issued invoice in full with a numbered credit note. The tickets return to approved,
  * unbilled work; the original number, PDF and tax stay on record, and negative tax events are
  * recorded in the period of the credit note. Optionally starts a replacement draft.
- * v0.3 adds receipts: allocations on the invoice must then be resolved before crediting.
+ * Money already applied to it is first returned to each receipt as unapplied (T05), only when
+ * the person ticks return_money, so a credit never silently undoes a payment.
  */
 export async function creditInvoice(
   ctx: Ctx,
   invoiceId: string,
-  input: { reason: unknown; replace?: unknown; revision: unknown },
+  input: { reason: unknown; replace?: unknown; return_money?: unknown; revision: unknown },
   opts: { requestKey?: string | null } = {},
 ): Promise<{ creditNoteId: string; number: string; replacementId: string | null }> {
   requirePermission(ctx, "invoice.manage");
@@ -1705,6 +1635,7 @@ export async function creditInvoice(
     z.object({
       reason: reqText("Enter the reason for the credit. It is printed on the credit note.", 500),
       replace: checkbox,
+      return_money: checkbox,
       revision: revisionField,
     }),
     input,
@@ -1736,9 +1667,26 @@ export async function creditInvoice(
             `No open GST/HST reporting period covers today (${formatDate(today)}). Generate or open the period in GST/HST settings first.`,
           );
         }
+        // T05: a credit note is not cash. Money already applied goes back to each receipt as
+        // unapplied first, so its tax entries are undone before the credit reverses the HST.
+        const applied = await appliedToInvoice(tx, ctx, inv.id);
+        if (applied > 0) {
+          if (!data.return_money) {
+            throw validation(
+              `${formatCents(applied)} from receipts is applied to ${inv.number}. Tick the box to return it to those receipts as unapplied money, then credit.`,
+              { return_money: "Tick this to return the applied money before crediting." },
+            );
+          }
+          await returnInvoiceMoney(tx, ctx, inv.id, inv.number!, data.reason);
+        }
         const rows = await loadLines(tx, ctx.companyId, inv.id, ["issued"]);
         await tx.exec(sql`
           SELECT id FROM invoice_line WHERE invoice_id = ${inv.id} AND status = 'issued' ORDER BY id FOR UPDATE`);
+        if ((await appliedToInvoice(tx, ctx, inv.id)) > 0) {
+          throw conflict(
+            "Money was applied to this invoice while you were crediting it. Reload and try again.",
+          );
+        }
         const lines = rows.map(frozenLine);
         const seq = await tx.one<{ prefix: string; value: string; pad: number }>(sql`
           UPDATE document_sequence SET next_value = next_value + 1

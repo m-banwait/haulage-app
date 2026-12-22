@@ -13,6 +13,7 @@ import {
   Users,
   Briefcase,
   Plus,
+  Wallet,
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -64,6 +65,13 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         description: "Invoice and credit note numbering, default payment terms, a note on every invoice.",
         icon: <FileText size={20} aria-hidden />,
         permission: "invoice.manage",
+      },
+      {
+        href: "/settings/receipts",
+        title: "Receipts",
+        description: "Payment methods, receipt numbering and who may reverse or move posted money.",
+        icon: <Wallet size={20} aria-hidden />,
+        permission: "receipt.post",
       },
       {
         href: "/settings/history",

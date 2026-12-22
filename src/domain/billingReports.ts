@@ -6,19 +6,38 @@ import { isUuid } from "./common";
 
 /** Billing reports (v0.2): the sales tax register, unbilled work, invoiced totals. */
 
+export type RegisterEventType =
+  | "invoice_issued"
+  | "credit_note"
+  | "receipt_advance"
+  | "advance_applied"
+  | "advance_restored"
+  | "advance_cancelled";
+
+export const REGISTER_EVENT_LABEL: Record<RegisterEventType, string> = {
+  invoice_issued: "Invoice",
+  credit_note: "Credit note",
+  receipt_advance: "Advance received",
+  advance_applied: "Advance used",
+  advance_restored: "Advance taken back",
+  advance_cancelled: "Advance cancelled",
+};
+
 export interface RegisterRow {
   id: string;
-  event_type: "invoice_issued" | "credit_note";
+  event_type: RegisterEventType;
   tax_date: string;
   document_number: string;
-  invoice_id: string;
-  invoice_number: string;
+  invoice_id: string | null;
+  invoice_number: string | null;
   credit_note_id: string | null;
+  receipt_id: string | null;
+  receipt_number: string | null;
   customer_name: string;
-  workslip_id: string;
-  workslip_number: string;
-  ticket_reference: string;
-  unit_number: string;
+  workslip_id: string | null;
+  workslip_number: string | null;
+  ticket_reference: string | null;
+  unit_number: string | null;
   tax_code: string;
   tax_rate: string;
   tax_rule_version: string;
@@ -70,19 +89,22 @@ export async function salesTaxRegister(ctx: Ctx, periodId: string, tx: Db = db()
     Omit<RegisterRow, "base_cents" | "tax_cents"> & { base_cents: string; tax_cents: string }
   >(
     sql`
-    SELECT e.id, e.event_type, e.tax_date, coalesce(cn.number, i.number) AS document_number, e.invoice_id,
-           i.number AS invoice_number, e.credit_note_id, coalesce(i.customer_name, c.name) AS customer_name,
-           e.workslip_id, w.number AS workslip_number, ap.ticket_reference, ap.unit_number, e.tax_code, e.tax_rate,
-           e.tax_rule_version, e.place_of_supply, e.base_cents, e.tax_cents, e.trigger_note, e.created_at
+    SELECT e.id, e.event_type, e.tax_date,
+           coalesce(cn.number, CASE WHEN e.receipt_id IS NOT NULL THEN r.number END, i.number) AS document_number,
+           e.invoice_id, i.number AS invoice_number, e.credit_note_id, e.receipt_id, r.number AS receipt_number,
+           coalesce(i.customer_name, c.name) AS customer_name, e.workslip_id, w.number AS workslip_number,
+           ap.ticket_reference, ap.unit_number, e.tax_code, e.tax_rate, e.tax_rule_version, e.place_of_supply,
+           e.base_cents, e.tax_cents, e.trigger_note, e.created_at
     FROM sales_tax_event e
-    JOIN invoice i ON i.id = e.invoice_id
     JOIN customer c ON c.id = e.customer_id
-    JOIN workslip w ON w.id = e.workslip_id
-    JOIN invoice_line l ON l.id = e.invoice_line_id
-    JOIN workslip_approval ap ON ap.id = l.approval_id
+    LEFT JOIN invoice i ON i.id = e.invoice_id
+    LEFT JOIN workslip w ON w.id = e.workslip_id
+    LEFT JOIN invoice_line l ON l.id = e.invoice_line_id
+    LEFT JOIN workslip_approval ap ON ap.id = l.approval_id
     LEFT JOIN credit_note cn ON cn.id = e.credit_note_id
+    LEFT JOIN receipt r ON r.id = e.receipt_id
     WHERE e.company_id = ${ctx.companyId} AND e.reporting_period_id = ${periodId}
-    ORDER BY e.tax_date, document_number, w.number`,
+    ORDER BY e.tax_date, document_number, w.number NULLS FIRST`,
   );
   const rows = raw.map((r) => ({ ...r, base_cents: centsOf(r.base_cents), tax_cents: centsOf(r.tax_cents) }));
   const codes = new Map<string, { tax_code: string; base: number; tax: number; count: number }>();
@@ -118,6 +140,7 @@ export function registerCsv(reg: SalesTaxRegister): string {
     "Type",
     "Document",
     "Invoice",
+    "Receipt",
     "Customer",
     "Workslip",
     "Ticket",
@@ -133,13 +156,14 @@ export function registerCsv(reg: SalesTaxRegister): string {
   const lines = reg.rows.map((r) =>
     [
       r.tax_date,
-      r.event_type === "credit_note" ? "Credit note" : "Invoice",
+      REGISTER_EVENT_LABEL[r.event_type],
       r.document_number,
-      r.invoice_number,
+      r.invoice_number ?? "",
+      r.receipt_number ?? "",
       r.customer_name,
-      r.workslip_number,
-      r.ticket_reference,
-      r.unit_number,
+      r.workslip_number ?? "",
+      r.ticket_reference ?? "",
+      r.unit_number ?? "",
       r.tax_code,
       r.tax_rate,
       r.place_of_supply,

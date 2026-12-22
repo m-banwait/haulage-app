@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ReceiptReports } from "@/components/receipt-reports";
 import {
   Badge,
   Dash,
@@ -35,6 +36,7 @@ const TABS = [
   { key: "duplicates", label: "Duplicate decisions" },
   { key: "setup", label: "Tax and missing setup" },
   { key: "invoicing", label: "Invoicing" },
+  { key: "receipts", label: "Receipts and balances" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -70,14 +72,15 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
   const ctx = await requireCtx();
   if (!can(ctx, "reports.view")) return <Forbidden what="reports" />;
   const params = await readParams(searchParams);
-  const tabs = TABS.filter((t) => t.key !== "invoicing" || can(ctx, "invoice.manage"));
+  const tabs = TABS.filter(
+    (t) =>
+      (t.key !== "invoicing" || can(ctx, "invoice.manage")) &&
+      (t.key !== "receipts" || can(ctx, "receipt.post") || can(ctx, "receipt.reverse")),
+  );
   const tab: TabKey = tabs.some((t) => t.key === params.tab) ? (params.tab as TabKey) : "quantities";
   return (
     <>
-      <PageHeader
-        title="Reports"
-        subtitle="Work, review and invoicing reports. Collection and payable reports arrive with receipts and bills."
-      />
+      <PageHeader title="Reports" subtitle="Work, review, invoicing and collection reports." />
       <Tabs
         current={tab}
         tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: `/reports?tab=${t.key}` }))}
@@ -87,6 +90,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
       {tab === "duplicates" ? <Duplicates ctx={ctx} /> : null}
       {tab === "setup" ? <Setup ctx={ctx} /> : null}
       {tab === "invoicing" ? <Invoicing ctx={ctx} /> : null}
+      {tab === "receipts" ? <ReceiptReports ctx={ctx} params={params} /> : null}
     </>
   );
 }

@@ -9,6 +9,7 @@ import {
   updateTruckAction,
 } from "@/app/actions/fleet";
 import { truckInvoices } from "@/domain/billingReports";
+import { truckCollections } from "@/domain/collections";
 import { listPayees } from "@/domain/directory";
 import { INVOICE_STATUS_LABEL } from "@/domain/invoices";
 import { getTruck, listAssignments, listTruckDocuments, listUnitNumbers } from "@/domain/fleet";
@@ -17,6 +18,7 @@ import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { formatQuantity, sumDecimals } from "@/lib/quantities";
 import { ActionForm, SelectField, SubmitButton, TextAreaField, TextField } from "@/components/forms";
+import { CollectionBadge } from "@/components/receipt-parts";
 import { Badge, Dash, EmptyState, Notice, PageHeader, PayeeLabel, StatusBadge, Tabs } from "@/components/ui";
 import { can } from "@/server/context";
 import { loadOr404, readParams, type SearchParams } from "@/server/page";
@@ -24,7 +26,7 @@ import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Truck" };
 
-type Tab = "workslips" | "invoices" | "assignments" | "numbers" | "documents";
+type Tab = "workslips" | "invoices" | "collections" | "assignments" | "numbers" | "documents";
 
 function fmtBytes(n: string) {
   const v = Number(n);
@@ -43,20 +45,24 @@ export default async function TruckPage({
   const sp = await readParams(searchParams);
   const truck = await loadOr404(getTruck(ctx, truckId));
   const billing = can(ctx, "invoice.manage");
+  // Customer payments by ticket: for people who see invoices or receipts.
+  const money = billing || can(ctx, "receipt.post") || can(ctx, "receipt.reverse");
   const tab: Tab =
     sp.tab === "assignments" ||
     sp.tab === "numbers" ||
     sp.tab === "documents" ||
-    (sp.tab === "invoices" && billing)
+    (sp.tab === "invoices" && billing) ||
+    (sp.tab === "collections" && money)
       ? sp.tab
       : "workslips";
-  const [work, assignments, numbers, documents, drivers, invoiced] = await Promise.all([
+  const [work, assignments, numbers, documents, drivers, invoiced, collected] = await Promise.all([
     listWorkslips(ctx, { truckId: truck.id }, { sort: sp.sort ?? "service_date", dir: sp.dir ?? "desc" }),
     listAssignments(ctx, truck.id),
     listUnitNumbers(ctx, truck.id),
     listTruckDocuments(ctx, truck.id),
     truck.ownership === "own" ? listPayees(ctx, "driver") : Promise.resolve([]),
     billing ? truckInvoices(ctx, truck.id) : Promise.resolve(null),
+    money ? truckCollections(ctx, truck.id) : Promise.resolve(null),
   ]);
   const manage = can(ctx, "fleet.manage");
   const enter = can(ctx, "workslip.enter");
@@ -160,6 +166,16 @@ export default async function TruckPage({
                       label: "Invoices",
                       count: invoiced.rows.filter((r) => r.line_status !== "credited").length,
                       href: tabHref("invoices"),
+                    },
+                  ]
+                : []),
+              ...(collected
+                ? [
+                    {
+                      key: "collections",
+                      label: "Collections",
+                      count: collected.rows.length,
+                      href: tabHref("collections"),
                     },
                   ]
                 : []),
@@ -504,7 +520,10 @@ export default async function TruckPage({
             </section>
           ) : null}
 
-          {tab === "invoices" && invoiced ? <TruckInvoicesTab data={invoiced} /> : null}
+          {tab === "invoices" && invoiced ? (
+            <TruckInvoicesTab data={invoiced} collected={collected?.summary ?? null} truckId={truck.id} />
+          ) : null}
+          {tab === "collections" && collected ? <TruckCollectionsTab data={collected} /> : null}
 
           {tab === "documents" ? (
             <section className="card flush" aria-label="Documents">
@@ -611,9 +630,6 @@ export default async function TruckPage({
               <dt>Internal ID</dt>
               <dd className="meta">{truck.id}</dd>
             </dl>
-            <p className="meta">
-              Collections and driver or broker costs for this truck arrive with v0.3–v0.4.
-            </p>
           </section>
 
           {manage ? (
@@ -728,13 +744,124 @@ export default async function TruckPage({
   );
 }
 
+function TruckCollectionsTab({ data }: { data: Awaited<ReturnType<typeof truckCollections>> }) {
+  const { rows, summary } = data;
+  return (
+    <>
+      <div className="grid grid-4">
+        <div className="card stat">
+          <span className="stat-label">Billed</span>
+          <span className="stat-value">{formatCents(summary.invoiced)}</span>
+          <span className="stat-note">
+            {rows.length} ticket{rows.length === 1 ? "" : "s"} on issued invoices
+          </span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">Collected</span>
+          <span className="stat-value">{formatCents(summary.collected)}</span>
+          <span className="stat-note">
+            {summary.paid} paid · {summary.partly} partly paid
+          </span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">Open</span>
+          <span className="stat-value">{formatCents(summary.open)}</span>
+          <span className="stat-note">{summary.unpaid} unpaid</span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">Overdue</span>
+          <span className="stat-value">{formatCents(summary.overdue)}</span>
+          <span className="stat-note">Past the invoice due date</span>
+        </div>
+      </div>
+      <section className="card flush" aria-label="Customer payments for this truck's tickets">
+        {rows.length === 0 ? (
+          <EmptyState title="Nothing billed for this truck yet">
+            Tickets appear here once they are on an issued invoice.
+          </EmptyState>
+        ) : (
+          <div className="table-wrap tall">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Date · ticket</th>
+                  <th scope="col">Customer · invoice</th>
+                  <th scope="col">Payment</th>
+                  <th scope="col" className="num">
+                    Billed
+                  </th>
+                  <th scope="col" className="num">
+                    Collected
+                  </th>
+                  <th scope="col" className="num">
+                    Open
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.invoice_id}-${r.workslip_id}`}>
+                    <td className="cell-links">
+                      <span className="nowrap">{formatDate(r.service_date)}</span> ·{" "}
+                      <Link href={`/workslips/${r.workslip_id}`}>{r.workslip_number}</Link>
+                      <div className="meta">
+                        Ticket {r.ticket_reference} · unit {r.unit_number}
+                      </div>
+                    </td>
+                    <td>
+                      {r.customer_name}
+                      <div className="meta">
+                        <Link href={`/invoices/${r.invoice_id}`}>{r.invoice_number}</Link> · due{" "}
+                        {formatDate(r.due_date)}
+                      </div>
+                    </td>
+                    <td>
+                      <CollectionBadge status={r.status} overdue={r.overdue} />
+                      {r.last_paid_on ? (
+                        <div className="meta">Last paid {formatDate(r.last_paid_on)}</div>
+                      ) : null}
+                    </td>
+                    <td className="num">{formatCents(r.gross)}</td>
+                    <td className="num">{formatCents(r.applied)}</td>
+                    <td className="num">{formatCents(r.open)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td colSpan={3}>Totals</td>
+                  <td className="num">{formatCents(summary.invoiced)}</td>
+                  <td className="num">{formatCents(summary.collected)}</td>
+                  <td className="num">{formatCents(summary.open)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+      <p className="meta">
+        Customer payments only, counted per ticket from the receipts applied to it. Whether the driver or
+        broker has been paid is separate.
+      </p>
+    </>
+  );
+}
+
 const LINE_STATUS: Record<string, string> = {
   reserved: "On a draft",
   issued: "Invoiced",
   credited: "Credited",
 };
 
-function TruckInvoicesTab({ data }: { data: Awaited<ReturnType<typeof truckInvoices>> }) {
+function TruckInvoicesTab({
+  data,
+  collected,
+  truckId,
+}: {
+  data: Awaited<ReturnType<typeof truckInvoices>>;
+  collected: Awaited<ReturnType<typeof truckCollections>>["summary"] | null;
+  truckId: string;
+}) {
   const { rows, summary } = data;
   return (
     <>
@@ -759,11 +886,13 @@ function TruckInvoicesTab({ data }: { data: Awaited<ReturnType<typeof truckInvoi
             <Link href="/invoices?view=unbilled">Invoice approved work</Link>
           </span>
         </div>
-        <div className="card stat">
+        <Link className="card stat" href={`/fleet/${truckId}?tab=collections`}>
           <span className="stat-label">Collected</span>
-          <span className="stat-value">—</span>
-          <span className="stat-note">Receipts arrive in v0.3</span>
-        </div>
+          <span className="stat-value">{collected ? formatCents(collected.collected) : <Dash />}</span>
+          <span className="stat-note">
+            {collected ? `${formatCents(collected.open)} still open` : "Customer payments"}
+          </span>
+        </Link>
       </div>
       <section className="card flush" aria-label="Invoice lines for this truck">
         {rows.length === 0 ? (

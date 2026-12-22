@@ -22,69 +22,19 @@ import {
 } from "@/domain/invoices";
 import { createSite } from "@/domain/operations";
 import { addCustomerRate } from "@/domain/rates";
-import { addFrequency, generatePeriods, getTaxProfile, updateTaxProfile } from "@/domain/tax";
-import { approveWorkslip, changeWorkslipStatus, getWorkslip, listApprovedUnbilled } from "@/domain/workslips";
-import { addDays, todayIn } from "@/lib/dates";
-import type { Ctx } from "@/server/context";
-import { AppError } from "@/server/errors";
-import { db, fleet, join, newCompany, newUser, sql, submitted, ticket, type Fleet } from "./helpers";
-
-const today = todayIn("America/Toronto");
-const year = Number(today.slice(0, 4));
-const ago = (days: number) => addDays(today, -days);
-
-/** A company ready to invoice: GST/HST registered (regular method), open periods, $100/t for 10 t tickets. */
-async function billingCompany() {
-  const admin = await newUser("Biller");
-  const { ctx, companyId } = await newCompany(admin);
-  const f = await fleet(ctx, `${year - 1}-01-01`);
-  const p = await getTaxProfile(ctx);
-  await updateTaxProfile(ctx, {
-    gst_hst_account: "123456789RT0001",
-    registration_effective_from: `${year - 1}-01-01`,
-    method: "regular",
-    method_confirmed_on: `${year - 1}-01-15`,
-    filer_type: "corporation",
-    fiscal_year_end_month: "12",
-    fiscal_year_end_day: "31",
-    revision: p.revision,
-  });
-  await addFrequency(ctx, { frequency: "monthly", effective_from: `${year - 1}-01-01`, confirmed: "on" });
-  await generatePeriods(ctx, { fiscal_year: String(year - 1) });
-  await generatePeriods(ctx, { fiscal_year: String(year) });
-  await addCustomerRate(ctx, {
-    customer_id: f.customer,
-    unit_id: f.tonnes,
-    rate: "100",
-    effective_from: `${year - 1}-01-01`,
-  });
-  return { ctx, companyId, admin, f };
-}
-
-async function approved(ctx: Ctx, f: Fleet, truckId: string, date: string, extra = {}) {
-  const ws = await submitted(ctx, ticket(f, truckId, date, extra));
-  await approveWorkslip(ctx, ws.id, { revision: ws.revision });
-  return ws.id;
-}
-
-async function draftWith(ctx: Ctx, customerId: string, workslipIds: string[]) {
-  const { id } = await createInvoiceDraft(ctx, { customer_id: customerId });
-  await addTicketsToDraft(ctx, id, { workslip_ids: workslipIds, revision: 1 });
-  return id;
-}
-
-async function expectFieldError(p: Promise<unknown>, field: string, pattern: RegExp) {
-  const err = await p.then(
-    () => null,
-    (e: unknown) => e,
-  );
-  expect(err).toBeInstanceOf(AppError);
-  expect((err as AppError).fieldErrors?.[field]).toMatch(pattern);
-}
-
-async function revisionOf(id: string) {
-  return (await db().one<{ revision: number }>(sql`SELECT revision FROM invoice WHERE id = ${id}`)).revision;
-}
+import { changeWorkslipStatus, getWorkslip, listApprovedUnbilled } from "@/domain/workslips";
+import { addDays } from "@/lib/dates";
+import {
+  ago,
+  approved,
+  billingCompany,
+  draftWith,
+  expectFieldError,
+  revisionOf,
+  today,
+  year,
+} from "./billing-helpers";
+import { db, fleet, join, newCompany, newUser, sql, submitted, ticket } from "./helpers";
 
 async function taxEvents(invoiceId: string) {
   return db().many<{ event_type: string; base_cents: string; tax_cents: string; tax_code: string }>(sql`

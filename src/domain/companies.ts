@@ -63,8 +63,12 @@ export async function seedCompanyDefaults(
   await tx.exec(sql`
     INSERT INTO document_sequence (company_id, kind, prefix, next_value, pad)
     VALUES (${companyId}, 'workslip', 'WS-', 1001, 4), (${companyId}, 'invoice', 'INV-', 1001, 4),
-           (${companyId}, 'credit_note', 'CN-', 1001, 4)`);
+           (${companyId}, 'credit_note', 'CN-', 1001, 4), (${companyId}, 'receipt', 'RC-', 1001, 4)`);
   await tx.exec(sql`INSERT INTO billing_settings (company_id, updated_by) VALUES (${companyId}, ${userId})`);
+  await tx.exec(sql`
+    INSERT INTO payment_method (company_id, name, sort_order)
+    VALUES (${companyId}, 'EFT', 1), (${companyId}, 'Cheque', 2), (${companyId}, 'Interac e-Transfer', 3),
+           (${companyId}, 'Wire transfer', 4), (${companyId}, 'Cash', 5), (${companyId}, 'Credit card', 6)`);
   for (const u of DEFAULT_UNITS) {
     await tx.exec(sql`
       INSERT INTO unit_of_measure (company_id, code, label, kind, to_base)

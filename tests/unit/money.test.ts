@@ -61,3 +61,43 @@ describe("money display", () => {
     expect(formatTaxRate("0")).toBe("0%");
   });
 });
+
+describe("typed amounts on the receipt screen (R01)", async () => {
+  const { centsToInput, includedTax, parseMoneyInput, proportionOf } = await import("@/lib/money");
+
+  it("reads dollars, commas, a $ sign and spaces the same way on screen and server", () => {
+    expect(parseMoneyInput("1,000")).toBe(100000);
+    expect(parseMoneyInput(" $565.00 ")).toBe(56500);
+    expect(parseMoneyInput("96")).toBe(9600);
+    expect(parseMoneyInput("0.5")).toBe(50);
+    expect(parseMoneyInput("112.99")).toBe(11299);
+    expect(parseMoneyInput("1 234.5")).toBe(123450);
+    expect(parseMoneyInput("")).toBeNull();
+    expect(parseMoneyInput(undefined)).toBeNull();
+  });
+
+  it("rejects negatives, extra decimals and words", () => {
+    for (const bad of ["-5", "1.005", "abc", "1.2.3", "$-1", "12e3", {}]) {
+      expect(parseMoneyInput(bad)).toBe("invalid");
+    }
+  });
+
+  it("writes cents back for an input box", () => {
+    expect(centsToInput(56500)).toBe("565.00");
+    expect(centsToInput(7)).toBe("0.07");
+    expect(centsToInput(35600)).toBe("356.00");
+  });
+
+  it("finds the HST inside a tax-included advance", () => {
+    expect(includedTax(11300, "0.13")).toBe(1300);
+    expect(includedTax(100, "0.13")).toBe(12);
+    expect(includedTax(5000, "0")).toBe(0);
+  });
+
+  it("splits proportionally, half a cent up", () => {
+    expect(proportionOf(5000, 1300, 11300)).toBe(575);
+    expect(proportionOf(1, 1, 2)).toBe(1);
+    expect(proportionOf(3, 0, 10)).toBe(0);
+    expect(proportionOf(3, 5, 0)).toBe(0);
+  });
+});

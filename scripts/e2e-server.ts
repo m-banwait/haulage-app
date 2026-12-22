@@ -26,7 +26,9 @@ async function main() {
   process.env.DATABASE_URL = url;
   process.env.FILE_STORAGE_DIR = filesDir;
   const { ensureDemo } = await import("../src/demo/seed");
-  await ensureDemo();
+  const demo = await ensureDemo();
+  const { loadReceiptFixture } = await import("./e2e-fixtures");
+  await loadReceiptFixture(demo.companyId);
   const { closePool } = await import("../src/lib/db");
   await closePool();
 

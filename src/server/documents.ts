@@ -84,7 +84,7 @@ const COLUMNS = [
 
 // The built-in PDF fonts cover Western European text (Windows-1252). Anything else is replaced.
 const WIN_ANSI_EXTRA = "€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ";
-function clean(text: string | null | undefined): string {
+export function clean(text: string | null | undefined): string {
   if (!text) return "";
   return Array.from(text.replace(/→/g, "->").replace(/−/g, "-"))
     .map((ch) => {

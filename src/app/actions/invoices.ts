@@ -98,7 +98,12 @@ export async function creditInvoiceAction(fd: FormData): Promise<ActionResult> {
     const r = await creditInvoice(
       ctx,
       idOf(fd),
-      { reason: fd.get("reason"), replace: fd.get("replace"), revision: fd.get("revision") },
+      {
+        reason: fd.get("reason"),
+        replace: fd.get("replace"),
+        return_money: fd.get("return_money"),
+        revision: fd.get("revision"),
+      },
       { requestKey: requestKeyOf(fd) },
     );
     return {

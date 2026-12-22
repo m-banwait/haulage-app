@@ -1,10 +1,11 @@
 import { db, sql, type Db } from "@/lib/db";
+import { formatCents } from "@/lib/money";
 import { can, type Ctx } from "@/server/context";
 import { likePattern } from "./common";
 
-/** Search across tickets, trucks (current or previous unit numbers), invoices, customers and payees in the active company. */
+/** Search across tickets, trucks (current or previous unit numbers), invoices, receipts, customers and payees in the active company. */
 export interface SearchResult {
-  type: "Workslips" | "Trucks" | "Invoices" | "Customers" | "Drivers" | "Brokers";
+  type: "Workslips" | "Trucks" | "Invoices" | "Receipts" | "Customers" | "Drivers" | "Brokers";
   id: string;
   title: string;
   detail: string;
@@ -15,7 +16,7 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
   const term = q.trim();
   const pattern = likePattern(term);
   if (!pattern || term.length < 1) return [];
-  const [workslips, trucks, customers, drivers, brokers, invoices] = await Promise.all([
+  const [workslips, trucks, customers, drivers, brokers, invoices, receipts] = await Promise.all([
     tx.many<{
       id: string;
       number: string;
@@ -55,6 +56,21 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
                  OR EXISTS (SELECT 1 FROM credit_note cn WHERE cn.invoice_id = i.id AND cn.number ILIKE ${pattern}))
           ORDER BY i.invoice_date DESC, i.number DESC LIMIT 5`)
       : Promise.resolve([]),
+    can(ctx, "receipt.post") || can(ctx, "receipt.reverse")
+      ? tx.many<{
+          id: string;
+          number: string;
+          received_on: string;
+          customer: string;
+          amount: string;
+          reference: string | null;
+          status: string;
+        }>(sql`
+          SELECT r.id, r.number, r.received_on, c.name AS customer, r.amount_cents::text AS amount, r.reference, r.status
+          FROM receipt r JOIN customer c ON c.id = r.customer_id
+          WHERE r.company_id = ${ctx.companyId} AND (r.number ILIKE ${pattern} OR r.reference ILIKE ${pattern})
+          ORDER BY r.received_on DESC, r.number DESC LIMIT 5`)
+      : Promise.resolve([]),
   ]);
   return [
     ...workslips.map((w) => ({
@@ -92,6 +108,21 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
         .filter(Boolean)
         .join(" · "),
       href: `/invoices/${i.id}`,
+    })),
+    ...receipts.map((r) => ({
+      type: "Receipts" as const,
+      id: r.id,
+      title: r.number,
+      detail: [
+        r.received_on,
+        r.customer,
+        formatCents(Number(r.amount)),
+        r.reference ? `Ref. ${r.reference}` : null,
+        r.status === "reversed" ? "Reversed" : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      href: `/receipts/${r.id}`,
     })),
     ...customers.map((c) => ({
       type: "Customers" as const,

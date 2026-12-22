@@ -1,6 +1,7 @@
 import { CheckCircle2, Circle, Plus } from "lucide-react";
 import Link from "next/link";
 import { invoicedByMonth, unbilledByCustomer } from "@/domain/billingReports";
+import { collectionsOverview } from "@/domain/collections";
 import { overviewStats } from "@/domain/reports";
 import { setupChecklist, setupIssues } from "@/domain/tax";
 import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
@@ -25,13 +26,14 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const isAdmin = can(ctx, "company.configure");
 
   const billing = can(ctx, "invoice.manage");
-  const [stats, recent, checklist, issues, invoiced, unbilled] = await Promise.all([
+  const [stats, recent, checklist, issues, invoiced, unbilled, money] = await Promise.all([
     overviewStats(ctx, start, end),
     listWorkslips(ctx, {}, { sort: "number", dir: "desc", limit: 8 }),
     isAdmin ? setupChecklist(ctx) : Promise.resolve([]),
     isAdmin || can(ctx, "tax.configure") ? setupIssues(ctx) : Promise.resolve([]),
     billing ? invoicedByMonth(ctx, 36) : Promise.resolve(null),
     billing ? unbilledByCustomer(ctx) : Promise.resolve(null),
+    collectionsOverview(ctx, { start, end }),
   ]);
   const monthInvoiced = invoiced?.find((m) => m.month === month) ?? null;
   const waiting = unbilled?.reduce((s, u) => s + u.tickets - u.on_drafts, 0) ?? 0;
@@ -240,28 +242,54 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
             </ul>
             <p className="meta">Updated {formatDate(today)}.</p>
           </section>
-          {invoiced ? (
+          {invoiced || money ? (
             <section className="card" aria-labelledby="invoicing-h">
-              <h2 id="invoicing-h">Invoicing</h2>
+              <h2 id="invoicing-h">{money ? "Invoicing and receipts" : "Invoicing"}</h2>
               <dl className="kv">
-                <dt>Invoiced in {formatMonth(month)}</dt>
-                <dd>
-                  <Link href={`/invoices?view=issued&${range}`}>
-                    {formatCents(monthInvoiced?.gross ?? 0)}
-                  </Link>
-                  <div className="meta">
-                    {monthInvoiced?.invoices ?? 0} invoice{monthInvoiced?.invoices === 1 ? "" : "s"}, incl.
-                    HST, less credits
-                  </div>
-                </dd>
-                <dt>Approved, not invoiced</dt>
-                <dd>
-                  <Link href="/invoices?view=unbilled">
-                    {waiting} ticket{waiting === 1 ? "" : "s"}
-                  </Link>
-                </dd>
+                {invoiced ? (
+                  <>
+                    <dt>Invoiced in {formatMonth(month)}</dt>
+                    <dd>
+                      <Link href={`/invoices?view=issued&${range}`}>
+                        {formatCents(monthInvoiced?.gross ?? 0)}
+                      </Link>
+                      <div className="meta">
+                        {monthInvoiced?.invoices ?? 0} invoice{monthInvoiced?.invoices === 1 ? "" : "s"},
+                        incl. HST, less credits
+                      </div>
+                    </dd>
+                    <dt>Approved, not invoiced</dt>
+                    <dd>
+                      <Link href="/invoices?view=unbilled">
+                        {waiting} ticket{waiting === 1 ? "" : "s"}
+                      </Link>
+                    </dd>
+                  </>
+                ) : null}
+                {money ? (
+                  <>
+                    <dt>Received in {formatMonth(month)}</dt>
+                    <dd>
+                      <Link href={`/receipts?${range}`}>{formatCents(money.receivedThisMonth)}</Link>
+                      <div className="meta">
+                        {money.receiptsThisMonth} receipt{money.receiptsThisMonth === 1 ? "" : "s"}
+                      </div>
+                    </dd>
+                    <dt>Open invoices today</dt>
+                    <dd>
+                      <Link href="/reports?tab=receipts">{formatCents(money.open)}</Link>
+                      <div className="meta">
+                        {money.openInvoices} invoice{money.openInvoices === 1 ? "" : "s"}
+                        {money.overdue > 0 ? ` · ${formatCents(money.overdue)} overdue` : ""}
+                      </div>
+                    </dd>
+                    <dt>Unapplied money</dt>
+                    <dd>
+                      <Link href="/receipts?view=unapplied">{formatCents(money.unapplied)}</Link>
+                    </dd>
+                  </>
+                ) : null}
               </dl>
-              <p className="meta">Collected amounts arrive with receipts (v0.3).</p>
             </section>
           ) : null}
         </div>

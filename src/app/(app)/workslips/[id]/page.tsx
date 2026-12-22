@@ -8,6 +8,8 @@ import {
   removeAttachmentAction,
   sameSheetAction,
 } from "@/app/actions/workslips";
+import { ticketCollection } from "@/domain/collections";
+import { CollectionBadge } from "@/components/receipt-parts";
 import { INVOICE_STATUS_LABEL, reopenBlock, ticketInvoiceFacts } from "@/domain/invoices";
 import { approvalRates, formatRate } from "@/domain/rates";
 import {
@@ -19,6 +21,7 @@ import {
 } from "@/domain/workslips";
 import { formatDate, formatDateTime } from "@/lib/dates";
 import { db } from "@/lib/db";
+import { formatCents } from "@/lib/money";
 import { BASIS_LABEL, formatQuantity } from "@/lib/quantities";
 import {
   ActionButton,
@@ -88,9 +91,10 @@ export default async function WorkslipPage({
           payeeRateId: ws.approval.payee_rate_id,
         })
       : null;
-  const [invoiceFacts, reopenBlocked] = await Promise.all([
+  const [invoiceFacts, reopenBlocked, collection] = await Promise.all([
     can(ctx, "invoice.manage") ? ticketInvoiceFacts(ctx, ws.id) : Promise.resolve(null),
     canReview && ws.status === "approved" ? reopenBlock(db(), ctx.companyId, ws.id) : Promise.resolve(null),
+    ticketCollection(ctx, ws.id),
   ]);
   const undecided = review.duplicates.filter((d) => d.decision === null);
   const nextInQueue =
@@ -508,6 +512,44 @@ export default async function WorkslipPage({
                 </ul>
               )}
               <p className="meta">Invoicing is tracked separately from the review status.</p>
+            </section>
+          ) : null}
+
+          {collection ? (
+            <section className="card" aria-labelledby="paid-h">
+              <h2 id="paid-h">Customer payment</h2>
+              <p>
+                <CollectionBadge status={collection.status} />
+              </p>
+              <dl className="totals">
+                <div>
+                  <dt>Billed on {collection.invoice_number}</dt>
+                  <dd>{formatCents(collection.gross)}</dd>
+                </div>
+                <div>
+                  <dt>Paid</dt>
+                  <dd>{formatCents(collection.applied)}</dd>
+                </div>
+                <div className="totals-grand">
+                  <dt>Open</dt>
+                  <dd>{formatCents(collection.open)}</dd>
+                </div>
+              </dl>
+              {collection.receipts.length ? (
+                <ul className="plain-list">
+                  {collection.receipts.map((r) => (
+                    <li key={r.id}>
+                      {can(ctx, "receipt.post") || can(ctx, "receipt.reverse") ? (
+                        <Link href={`/receipts/${r.id}`}>{r.number}</Link>
+                      ) : (
+                        r.number
+                      )}{" "}
+                      · {formatDate(r.received_on)} · {formatCents(r.applied)}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <p className="meta">Customer payment only. Driver and broker pay is tracked separately.</p>
             </section>
           ) : null}
 

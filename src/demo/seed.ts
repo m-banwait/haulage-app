@@ -19,7 +19,9 @@ import {
   recordDelivery,
   updateDraftDetails,
 } from "@/domain/invoices";
+import { listPaymentMethods, openTickets, postReceipt } from "@/domain/receipts";
 import { addFrequency, generatePeriods, getTaxProfile, updateTaxProfile } from "@/domain/tax";
+import { centsToInput } from "@/lib/money";
 import { addMember, createLocalUser, setLocalPassword } from "@/domain/users";
 import {
   approveWorkslip,
@@ -56,6 +58,11 @@ export async function deleteDemoCompany(): Promise<boolean> {
   await withTx(async (tx) => {
     const tables = [
       "sales_tax_event",
+      "allocation_reversal",
+      "receipt_allocation",
+      "receipt_document",
+      "receipt",
+      "payment_method",
       "document_delivery",
       "credit_note_line",
       "credit_note",
@@ -807,6 +814,32 @@ export async function createDemoCompany(): Promise<string> {
     recipient: "ap@bluewater.demo.test",
     note: `Sent ${number} as a PDF attachment`,
   });
+  // Receipts: Bluewater pays part of it by EFT. Some tickets are paid in full, one is part-paid,
+  // and $25.00 is left unapplied, waiting for a decision.
+  const lines = (await openTickets(admin, bluewater)).filter((t) => t.invoice_id === issued.id);
+  if (lines.length > 0) {
+    const full = lines.slice(0, Math.max(1, Math.ceil(lines.length / 2) - 1));
+    const part = lines[full.length];
+    const allocations = [
+      ...full.map((t) => ({ line_id: t.line_id, amount: centsToInput(t.open) })),
+      ...(part ? [{ line_id: part.line_id, amount: centsToInput(Math.floor(part.open / 2)) }] : []),
+    ];
+    const total = full.reduce((sum, t) => sum + t.open, 0) + (part ? Math.floor(part.open / 2) : 0) + 2500;
+    const eft = (await listPaymentMethods(admin)).find((m) => m.name === "EFT")!;
+    await postReceipt(
+      admin,
+      {
+        customer_id: bluewater,
+        received_on: today,
+        payment_method_id: eft.id,
+        reference: "EFT 0098817",
+        amount: centsToInput(total),
+        note: `Remittance lists ${number}; the extra $25.00 is not explained.`,
+        allocations: JSON.stringify(allocations),
+      },
+      null,
+    );
+  }
   const draft = await createInvoiceDraft(admin, { customer_id: stonebridge });
   await addTicketsToDraft(admin, draft.id, { workslip_ids: await recent(stonebridge, d(-7)), revision: 1 });
 
