@@ -12,6 +12,7 @@ import { checkbox, optDate, optInt, optText, parseInput, reqText, revisionField 
 import { readBillingSettings, type TaxTreatment } from "./billingSettings";
 import { isUuid } from "./common";
 import { customerNow, issuerNow, logoBytes } from "./documentParties";
+import { reconcilePayables } from "./payables";
 import { appliedToInvoice, returnInvoiceMoney } from "./receipts";
 
 /**
@@ -1755,6 +1756,13 @@ export async function creditInvoice(
         await tx.exec(sql`
           UPDATE invoice SET status = 'credited', revision = revision + 1, updated_at = now(), updated_by = ${ctx.userId}
           WHERE id = ${inv.id}`);
+        // B04: tickets on this invoice are no longer paid; their bills are checked in the same transaction.
+        await reconcilePayables(
+          tx,
+          ctx,
+          lines.map((l) => l.workslip_id),
+          `invoice ${inv.number} credited`,
+        );
         await writeStoredFile(file.storageKey, pdf);
         await audit(tx, {
           companyId: ctx.companyId,

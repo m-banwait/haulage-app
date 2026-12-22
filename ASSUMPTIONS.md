@@ -167,6 +167,65 @@ These are pilot defaults from the workplan. All can be changed later.
 - **Demo:** the demo receipt RC-1001 pays part of INV-1001 for Bluewater Paving by EFT and leaves
   $25.00 unapplied, waiting for a decision.
 
+## Driver and broker bills (v0.4)
+
+These are pilot defaults from the workplan. All can be changed later.
+
+- **Who:** Administrator and Finance see bills, approve them and record payments. Settings →
+  Driver and broker bills can limit approval or payment records to Administrators, and can require
+  that the person who approved a bill is not the one who records its payment (off by default).
+  Clerks and reviewers do not see bills.
+- **When a ticket goes on a bill:** only when its own invoice line is paid in full, tax included, by
+  posted receipts. A credit note never counts as payment. Other tickets on the same invoice do not
+  matter.
+- **One payee per ticket:** drivered work is paid only to the driver assigned on the approved
+  ticket, and brokered work only to its broker. The database refuses anything else.
+- **Pay periods:** weekly by default, with periods starting on Monday 5 January 2026 and every 7
+  days after. Every two weeks, twice a month (1st–15th and 16th–end) and monthly are also offered.
+  A ticket joins the open draft of the period in which it became fully paid. There is one open
+  draft per payee and period.
+- **Amount:** the payee's agreed rate on the work date times the approved quantity, rounded to the
+  cent. It is never taken from the customer's price. Finance with the rates permission can set one
+  ticket's amount by hand with a reason; the change is audited.
+- **GST/HST on bills:** added only when the payee's registration on the work date is recorded as
+  registered, at the rate for the province of the work (13% HST in Ontario). Not registered means
+  no tax. Unknown status holds the ticket. Drivers are never zero-rated. A broker can be set to
+  zero-rated freight only for reviewed interlining, with a written reason.
+- **Due dates:** the number of days comes from "Net N" in the payee's payment terms, for example
+  "Net 15". Otherwise the default of 14 days in Settings is used. A ticket is due that many days
+  after its work date, whether or not the customer has paid. An approved bill is due that many days
+  after approval. Tickets due within 7 days are flagged as approaching.
+- **Numbers:** DB-1001 for driver bills and BB-1001 for broker bills, given at approval. Drafts have
+  no number. The next number can be raised but never set back over numbers already used.
+- **Approval** checks again that every ticket is still fully paid and has no open hold, and that
+  nobody changed the bill since it was opened. The approved totals and the pay statement PDF are
+  then frozen.
+- **Payments:** recorded in full only, with the date, method and reference. The app sends no money
+  and never changes a customer receipt. A wrong payment record is corrected with a reason; the
+  original stays in the history.
+- **Losing payment later:** a ticket on a draft is taken off it (an empty draft is closed). An
+  approved bill is put on hold and cannot be paid until it is re-approved or cancelled. A bill
+  already paid keeps its payment and opens one exception for finance. Nothing is recovered
+  automatically.
+- **Paid before the customer paid:** recorded against the ticket with a reason and optional
+  evidence. The ticket is never proposed for payment again.
+- **Supplier invoices** (the driver's or broker's own document) are recorded separately from the
+  proposed bill. Differences from the agreed pay are flagged; the bill still pays the agreed rate.
+  The same supplier number, or a ticket already on another of their invoices, is refused.
+- **Input tax credits:** taken only from a recorded supplier document, never from the proposed
+  bill, and whether or not the customer has paid. The evidence needed follows the CRA amount
+  thresholds: under $100, $100 to $499.99, and $500 or more. A claim needs a tax reviewer, an open
+  GST/HST period and, where the document differs from the agreed pay, a confirmed review. The
+  eligible amount is the tax times the business-use percentage. A document is claimed once; a
+  supplier credit note reduces the claim once.
+- **Claim deadline:** four years after the document date (or the filing due date of its period).
+  Confirm this with your accountant, as some businesses have a shorter limit.
+- **Before v0.4:** tickets paid before this version have no bill. **Check all again** on the Holds
+  tab picks them up.
+- **Demo:** older Bluewater and Stonebridge work is invoiced and paid in full by cheque, so the demo
+  has draft driver and broker bills, one paid driver bill (DB-1001), two held tickets and the
+  broker invoice DEMO-INV-4471 to review. Supplier names, numbers and documents are made up.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The

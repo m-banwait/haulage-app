@@ -967,6 +967,13 @@ function ReviewPanel({
           ))}
         </ul>
       ) : null}
+      {preview?.pay_notes.length ? (
+        <ul className="plain-list small" aria-label="Driver and broker pay">
+          {preview.pay_notes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
       {preview ? (
         <p className="small">
           Unapplied after posting: <strong>{formatCents(preview.unapplied)}</strong>. Posting records the

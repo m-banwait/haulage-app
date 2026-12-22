@@ -4,8 +4,10 @@ import {
   Contact,
   FileText,
   Handshake,
+  HandCoins,
   LayoutDashboard,
   Receipt,
+  ReceiptText,
   Settings,
   Truck,
   Users,
@@ -13,6 +15,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
+import { canSeeBills } from "@/domain/payables";
 import { receiptsNeedingDecision } from "@/domain/receipts";
 import { db, sql } from "@/lib/db";
 import { signOutAction } from "@/app/actions/session";
@@ -51,6 +54,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
   // Receipts with money not yet applied and not yet decided (T03).
   const receiptCount = ctx ? await receiptsNeedingDecision(ctx) : 0;
   const showReceipts = ctx ? can(ctx, "receipt.post") || can(ctx, "receipt.reverse") : false;
+
+  // Draft bills waiting for approval, by payee type (B02).
+  const showBills = ctx ? canSeeBills(ctx) : false;
+  const billDrafts = showBills
+    ? await db().many<{ payee_type: string; n: number }>(sql`
+        SELECT payee_type, count(*)::int AS n FROM bill WHERE company_id = ${ctx!.companyId} AND status = 'draft'
+        GROUP BY payee_type`)
+    : [];
+  const draftsOf = (t: string) => billDrafts.find((b) => b.payee_type === t)?.n ?? 0;
 
   const active = viewer.active;
   const sidebar = (
@@ -93,8 +105,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <NavLink href="/fleet" label="Fleet" icon={<Truck size={18} aria-hidden />} />
             <NavLink href="/customers" label="Customers" icon={<Contact size={18} aria-hidden />} />
           </nav>
-          {/* Billing: driver and broker bills (v0.4) join Invoices and Receipts when released. */}
-          {can(ctx, "invoice.manage") || showReceipts ? (
+          {can(ctx, "invoice.manage") || showReceipts || showBills ? (
             <nav className="nav-group" aria-labelledby="nav-billing">
               <div className="nav-group-title" id="nav-billing">
                 Billing
@@ -114,6 +125,22 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
                   icon={<Wallet size={18} aria-hidden />}
                   count={receiptCount}
                 />
+              ) : null}
+              {showBills ? (
+                <>
+                  <NavLink
+                    href="/bills/driver"
+                    label="Driver bills"
+                    icon={<HandCoins size={18} aria-hidden />}
+                    count={draftsOf("driver")}
+                  />
+                  <NavLink
+                    href="/bills/broker"
+                    label="Broker bills"
+                    icon={<ReceiptText size={18} aria-hidden />}
+                    count={draftsOf("broker")}
+                  />
+                </>
               ) : null}
             </nav>
           ) : null}

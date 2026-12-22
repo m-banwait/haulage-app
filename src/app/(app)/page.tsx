@@ -2,6 +2,7 @@ import { CheckCircle2, Circle, Plus } from "lucide-react";
 import Link from "next/link";
 import { invoicedByMonth, unbilledByCustomer } from "@/domain/billingReports";
 import { collectionsOverview } from "@/domain/collections";
+import { billsOverview } from "@/domain/payableViews";
 import { overviewStats } from "@/domain/reports";
 import { setupChecklist, setupIssues } from "@/domain/tax";
 import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
@@ -26,7 +27,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const isAdmin = can(ctx, "company.configure");
 
   const billing = can(ctx, "invoice.manage");
-  const [stats, recent, checklist, issues, invoiced, unbilled, money] = await Promise.all([
+  const [stats, recent, checklist, issues, invoiced, unbilled, money, pay] = await Promise.all([
     overviewStats(ctx, start, end),
     listWorkslips(ctx, {}, { sort: "number", dir: "desc", limit: 8 }),
     isAdmin ? setupChecklist(ctx) : Promise.resolve([]),
@@ -34,6 +35,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
     billing ? invoicedByMonth(ctx, 36) : Promise.resolve(null),
     billing ? unbilledByCustomer(ctx) : Promise.resolve(null),
     collectionsOverview(ctx, { start, end }),
+    billsOverview(ctx),
   ]);
   const monthInvoiced = invoiced?.find((m) => m.month === month) ?? null;
   const waiting = unbilled?.reduce((s, u) => s + u.tickets - u.on_drafts, 0) ?? 0;
@@ -290,6 +292,68 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                   </>
                 ) : null}
               </dl>
+            </section>
+          ) : null}
+          {pay ? (
+            <section className="card flush" aria-labelledby="pay-h">
+              <div className="card-header">
+                <h2 id="pay-h">Driver and broker pay</h2>
+              </div>
+              {pay.anything ? (
+                <div className="table-wrap">
+                  <table>
+                    <caption className="sr-only">Bills that need attention</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Bills</th>
+                        <th scope="col" className="num">
+                          To approve
+                        </th>
+                        <th scope="col" className="num">
+                          To pay
+                        </th>
+                        <th scope="col" className="num">
+                          Held tickets
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pay.rows.map((r) => (
+                        <tr key={r.kind}>
+                          <th scope="row">
+                            <Link href={`/bills/${r.kind}`}>{r.kind === "driver" ? "Driver" : "Broker"}</Link>
+                            {r.exceptions ? (
+                              <div className="meta">
+                                <Link href={`/bills/${r.kind}?tab=exceptions`}>{r.exceptions} to check</Link>
+                              </div>
+                            ) : null}
+                          </th>
+                          <td className="num">
+                            <Link href={`/bills/${r.kind}?view=draft`}>{r.drafts}</Link>
+                          </td>
+                          <td className="num">
+                            <Link href={`/bills/${r.kind}?view=approved`}>
+                              {formatCents(r.approved_gross)}
+                            </Link>
+                            <div className="meta">
+                              {r.approved} bill{r.approved === 1 ? "" : "s"}
+                              {r.overdue ? ` · ${r.overdue} past due` : ""}
+                              {r.held_bills ? ` · ${r.held_bills} on hold` : ""}
+                            </div>
+                          </td>
+                          <td className="num">
+                            <Link href={`/bills/${r.kind}?tab=holds`}>{r.holds}</Link>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="card-note small">
+                  Nothing to approve or pay. Tickets join a bill once the customer has paid them in full.
+                </p>
+              )}
             </section>
           ) : null}
         </div>

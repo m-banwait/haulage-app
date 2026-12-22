@@ -10,6 +10,7 @@ import { renderReceiptPdf } from "@/server/receiptDocuments";
 import { prepareGenerated, prepareUpload, readStoredFile, writeStoredFile } from "@/server/storage";
 import { optText, parseInput, reqText, revisionField } from "@/server/validation";
 import { isUuid } from "./common";
+import { canSeeBills, payableOutlook, reconcilePayables } from "./payables";
 import { customerNow, issuerNow, logoBytes } from "./documentParties";
 
 /**
@@ -416,6 +417,8 @@ export interface ReceiptPreview {
   counts: { fully_paid: number; partly_paid: number; still_unpaid: number };
   /** Plain sentences about tickets this receipt leaves part-paid. */
   notes: string[];
+  /** What full payment does on the pay side (driver and broker bills). Only for people who see bills. */
+  pay_notes: string[];
   duplicates: DuplicateReceipt[];
 }
 
@@ -456,7 +459,7 @@ async function previewFor(
   customerId: string,
   lines: PlannedLine[],
   amount: number,
-): Promise<Pick<ReceiptPreview, "invoices" | "counts" | "applied" | "unapplied" | "notes">> {
+): Promise<Pick<ReceiptPreview, "invoices" | "counts" | "applied" | "unapplied" | "notes" | "pay_notes">> {
   const ids = lines.map((l) => l.line_id);
   // Every ticket of this customer still open, so the review also shows what stays unpaid.
   const all = await tx.many<{
@@ -488,6 +491,7 @@ async function previewFor(
   const invoices = new Map<string, ReceiptPreview["invoices"][number] & { gross: number }>();
   const counts = { fully_paid: 0, partly_paid: 0, still_unpaid: 0 };
   const notes: string[] = [];
+  const fullyPaid: Array<{ id: string; number: string }> = [];
   for (const r of all) {
     const gross = centsOf(r.gross_cents);
     const apply = applyBy.get(r.line_id) ?? 0;
@@ -517,8 +521,10 @@ async function previewFor(
       apply,
       open_after: after,
     });
-    if (apply > 0 && after === 0) counts.fully_paid++;
-    else if (after > 0 && after < gross) counts.partly_paid++;
+    if (apply > 0 && after === 0) {
+      counts.fully_paid++;
+      fullyPaid.push({ id: r.workslip_id, number: r.workslip_number });
+    } else if (after > 0 && after < gross) counts.partly_paid++;
     else if (after === gross) counts.still_unpaid++;
     if (apply > 0 && after > 0) {
       notes.push(
@@ -532,7 +538,36 @@ async function previewFor(
     status_after: collectionStatus(gross, gross - inv.open_after),
   }));
   const applied = lines.reduce((s, l) => s + l.cents, 0);
-  return { invoices: out, counts, applied, unapplied: amount - applied, notes };
+  const pay_notes = await payNotes(tx, ctx, fullyPaid);
+  return { invoices: out, counts, applied, unapplied: amount - applied, notes, pay_notes };
+}
+
+/** B01 preview: tickets that become fully paid go on the payee's draft bill, or are held with the reason. */
+async function payNotes(tx: Db, ctx: Ctx, tickets: Array<{ id: string; number: string }>): Promise<string[]> {
+  if (tickets.length === 0 || !canSeeBills(ctx)) return [];
+  const outlook = await payableOutlook(
+    tx,
+    ctx.companyId,
+    tickets.map((t) => t.id),
+  );
+  const drafts = new Map<string, string[]>();
+  const notes: string[] = [];
+  for (const t of tickets) {
+    const o = outlook.get(t.id);
+    if (!o) continue;
+    if (o.state === "will_draft") {
+      const key = `the draft ${o.payeeType} bill for ${o.payeeName}`;
+      drafts.set(key, [...(drafts.get(key) ?? []), t.number]);
+    } else if (o.state === "held")
+      notes.push(`${t.number} becomes fully paid but is held from pay: ${o.detail}.`);
+    else if (o.state === "settled") notes.push(`${t.number}: ${o.payeeName} was already paid for it early.`);
+  }
+  const grouped = [...drafts.entries()].map(([bill, numbers]) =>
+    numbers.length === 1
+      ? `${numbers[0]} becomes fully paid: it goes on ${bill}.`
+      : `${numbers.length} tickets become fully paid and go on ${bill} (${numbers.join(", ")}).`,
+  );
+  return [...grouped, ...notes];
 }
 
 async function loadMethod(tx: Db, ctx: Ctx, id: string, requireActive = true) {
@@ -1041,6 +1076,12 @@ export async function postReceipt(
           RETURNING id`);
         const r = await loadReceiptRow(tx, ctx, row.id, true);
         await insertAllocations(tx, ctx, r, plan.lines, data.received_on);
+        await reconcilePayables(
+          tx,
+          ctx,
+          plan.lines.map((l) => l.workslip_id),
+          `receipt ${number}`,
+        );
         if (prepared) await writeStoredFile(prepared.storageKey, Buffer.from(await file!.arrayBuffer()));
         await storeReceiptVersion(tx, ctx, row.id, "Issued when the receipt was posted");
         const applied = plan.lines.reduce((s, l) => s + l.cents, 0);
@@ -1112,6 +1153,12 @@ export async function applyReceipt(
           r,
           plan.lines,
           compareDates(today, r.received_on) < 0 ? r.received_on : today,
+        );
+        await reconcilePayables(
+          tx,
+          ctx,
+          plan.lines.map((l) => l.workslip_id),
+          `receipt ${r.number} applied`,
         );
         await tx.exec(sql`UPDATE receipt SET revision = revision + 1 WHERE id = ${r.id}`);
         const numbers = [...new Set(plan.lines.map((l) => l.invoice_number))].join(", ");
@@ -1203,6 +1250,12 @@ export async function reverseAllocation(
         if (remaining === 0) throw validation("This allocation has already been reversed.");
         const reversedOn = effectiveDate(ctx, input.reversed_on, a.applied_on);
         await insertReversal(tx, ctx, r, a, take, { reversedOn, reason, kind: "reversal" });
+        await reconcilePayables(
+          tx,
+          ctx,
+          [a.workslip_id],
+          `${formatCents(take)} of ${r.number} reversed: ${reason}`,
+        );
         await tx.exec(sql`UPDATE receipt SET revision = revision + 1 WHERE id = ${r.id}`);
         await storeReceiptVersion(
           tx,
@@ -1300,6 +1353,12 @@ export async function moveAllocation(
           });
         }
         await insertAllocations(tx, ctx, r, plan.lines, today, a.id);
+        await reconcilePayables(
+          tx,
+          ctx,
+          [a.workslip_id, plan.lines[0]!.workslip_id],
+          `${formatCents(take)} of ${r.number} moved: ${data.reason}`,
+        );
         await tx.exec(sql`UPDATE receipt SET revision = revision + 1 WHERE id = ${r.id}`);
         const to = plan.lines[0]!;
         await storeReceiptVersion(
@@ -1377,6 +1436,12 @@ export async function reverseReceipt(
           });
           unwound += left;
         }
+        await reconcilePayables(
+          tx,
+          ctx,
+          allocs.map((a) => a.workslip_id),
+          `receipt ${r.number} reversed: ${data.reason}`,
+        );
         await tx.exec(sql`
           UPDATE receipt SET status = 'reversed', reversed_on = ${reversedOn}, reversal_reason = ${data.reason},
             reversed_by = ${ctx.userId}, reversed_at = now(), revision = revision + 1

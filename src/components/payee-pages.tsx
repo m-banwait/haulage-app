@@ -14,6 +14,8 @@ import {
   type PayeeType,
 } from "@/domain/directory";
 import { listTrucks } from "@/domain/fleet";
+import { payeeBills, payeeTaxRule } from "@/domain/payableViews";
+import { PayeePaySection } from "./bill-parts";
 import { formatRate, listPayeeRates } from "@/domain/rates";
 import { listWorkslips } from "@/domain/workslips";
 import { formatDate } from "@/lib/dates";
@@ -220,7 +222,7 @@ export async function PayeeDetailPage({
   const sp = await readParams(searchParams);
   const w = WORDS[type];
   const p = await loadOr404(getPayee(ctx, type, id));
-  const [regs, work, rates, trucks] = await Promise.all([
+  const [regs, work, rates, trucks, taxRule, pay] = await Promise.all([
     listTaxRegistrations(ctx, type, p.id),
     listWorkslips(ctx, type === "driver" ? { driverId: p.id } : { brokerId: p.id }, {
       sort: "service_date",
@@ -231,6 +233,8 @@ export async function PayeeDetailPage({
     type === "broker"
       ? listTrucks(ctx, { view: "brokered", status: "all", brokerId: p.id })
       : listTrucks(ctx, { view: "own", status: "active", driverId: p.id }),
+    payeeTaxRule(ctx, type, p.id),
+    payeeBills(ctx, type, p.id),
   ]);
   const manage = can(ctx, "directory.manage");
   const address = [p.address_line1, p.address_line2, p.city, p.province, p.postal_code]
@@ -527,6 +531,18 @@ export async function PayeeDetailPage({
               </details>
             ) : null}
           </section>
+          {taxRule ? (
+            <PayeePaySection
+              type={type}
+              payeeId={p.id}
+              rule={taxRule.rule}
+              reason={taxRule.reason}
+              decidedBy={taxRule.decided_by_name}
+              decidedOn={taxRule.decided_on}
+              data={pay}
+              canReview={can(ctx, "tax.review")}
+            />
+          ) : null}
           <section className="card" aria-labelledby="contact-h">
             <h2 id="contact-h">Contact and terms</h2>
             <dl className="kv">

@@ -7,6 +7,7 @@ import { validation } from "@/server/errors";
 import { onceForRequest } from "@/server/idempotency";
 import { checkbox, enumField, optText, optUuid, parseInput, reqDate, reqUuid } from "@/server/validation";
 import { isUuid } from "./common";
+import { recheckPayee } from "./payables";
 
 /**
  * Effective-dated customer prices and driver/broker pay rates (F02). Restricted: reading needs
@@ -195,7 +196,9 @@ export async function addPayeeRate(ctx: Ctx, input: Record<string, unknown>, req
           reason: data.reason,
           details: { ...data, ended_previous: ended.map((e) => e.id) },
         });
-        return { id: row.id };
+        // Fully paid tickets held for a missing rate can now go on a bill.
+        const r = await recheckPayee(tx, ctx, data.payee_id, "pay rate added");
+        return { id: row.id, drafted: r.drafted.length };
       },
     ),
   );

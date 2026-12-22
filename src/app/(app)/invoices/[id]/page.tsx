@@ -11,6 +11,7 @@ import {
 } from "@/app/actions/invoices";
 import { invoiceCollection, type InvoiceCollection } from "@/domain/collections";
 import { listJobs } from "@/domain/operations";
+import { billConsequences } from "@/domain/payables";
 import {
   billableTickets,
   DELIVERY_LABEL,
@@ -77,7 +78,18 @@ export default async function InvoicePage({
   const d = await loadOr404(getInvoice(ctx, id));
   if (d.invoice.status === "draft") return <DraftView ctx={ctx} d={d} sp={sp} />;
   const money = await invoiceCollection(ctx, d.invoice.id);
-  return <DocumentView ctx={ctx} d={d} sp={sp} money={money} />;
+  // Crediting takes the customer's money off its tickets: say what that does to driver or broker bills.
+  const onBills =
+    d.invoice.status === "issued"
+      ? await billConsequences(
+          ctx,
+          d.lines.map((l) => l.workslip_id),
+        )
+      : new Map();
+  const billNotes = d.lines
+    .filter((l) => onBills.has(l.workslip_id))
+    .map((l) => `${l.workslip_number}: ${onBills.get(l.workslip_id)}`);
+  return <DocumentView ctx={ctx} d={d} sp={sp} money={money} billNotes={billNotes} />;
 }
 
 // ---------------------------------------------------------------------------------- Draft (UI02)
@@ -462,11 +474,13 @@ function DocumentView({
   d,
   sp,
   money,
+  billNotes,
 }: {
   ctx: Ctx;
   d: InvoiceDetail;
   sp: Record<string, string | undefined>;
   money: InvoiceCollection | null;
+  billNotes: string[];
 }) {
   const inv = d.invoice;
   const title = inv.number ?? "Discarded draft";
@@ -576,7 +590,9 @@ function DocumentView({
         <aside className="stack" style={{ gap: 18 }}>
           {money ? <Payments ctx={ctx} d={d} money={money} /> : null}
           {inv.status !== "discarded" ? <Delivery ctx={ctx} d={d} /> : null}
-          {inv.status === "issued" ? <Credit d={d} applied={money?.applied ?? 0} /> : null}
+          {inv.status === "issued" ? (
+            <Credit d={d} applied={money?.applied ?? 0} billNotes={billNotes} />
+          ) : null}
           {d.creditNote ? (
             <section className="card" aria-labelledby="cn-h">
               <h2 id="cn-h">Credit note</h2>
@@ -802,7 +818,7 @@ function PaidByTicket({ d, money }: { d: InvoiceDetail; money: InvoiceCollection
   );
 }
 
-function Credit({ d, applied }: { d: InvoiceDetail; applied: number }) {
+function Credit({ d, applied, billNotes }: { d: InvoiceDetail; applied: number; billNotes: string[] }) {
   const inv = d.invoice;
   return (
     <section className="card" aria-labelledby="credit-h">
@@ -811,6 +827,13 @@ function Credit({ d, applied }: { d: InvoiceDetail; applied: number }) {
         An issued invoice is never edited. To fix a mistake, credit it in full with a numbered credit note,
         then issue a replacement. {inv.number} and its PDF stay on record.
       </p>
+      {billNotes.length ? (
+        <ul className="plain-list small warn-text" aria-label="Driver and broker bills affected">
+          {billNotes.map((n) => (
+            <li key={n}>{n}</li>
+          ))}
+        </ul>
+      ) : null}
       <details className="panel">
         <summary>Credit {inv.number} in full</summary>
         <div className="panel-body">

@@ -8,7 +8,7 @@ import { addDays, todayIn } from "@/lib/dates";
 import { db, sql, withTx, type Db } from "@/lib/db";
 import { createCompany, updateCompany } from "@/domain/companies";
 import { ctxFor } from "@/domain/ctx";
-import { createCustomer, createPayee, addTaxRegistration } from "@/domain/directory";
+import { createCustomer, createPayee, addTaxRegistration, listTaxRegistrations } from "@/domain/directory";
 import { addAssignment, archiveTruck, createTruck, renumberTruck } from "@/domain/fleet";
 import { createJob, createMaterial, createSite, listUnits } from "@/domain/operations";
 import { addCustomerRate, addPayeeRate } from "@/domain/rates";
@@ -20,6 +20,9 @@ import {
   updateDraftDetails,
 } from "@/domain/invoices";
 import { listPaymentMethods, openTickets, postReceipt } from "@/domain/receipts";
+import { approveBill, recordSettlement } from "@/domain/payables";
+import { getBill, listBills } from "@/domain/payableViews";
+import { recordSupplierDocument } from "@/domain/supplierDocs";
 import { addFrequency, generatePeriods, getTaxProfile, updateTaxProfile } from "@/domain/tax";
 import { centsToInput } from "@/lib/money";
 import { addMember, createLocalUser, setLocalPassword } from "@/domain/users";
@@ -57,6 +60,17 @@ export async function deleteDemoCompany(): Promise<boolean> {
   if (!id) return false;
   await withTx(async (tx) => {
     const tables = [
+      "purchase_tax_event",
+      "supplier_document_line",
+      "supplier_document",
+      "payable_exception",
+      "obligation_settlement",
+      "bill_settlement",
+      "bill_document",
+      "bill_line",
+      "payable_hold",
+      "bill",
+      "payable_obligation",
       "sales_tax_event",
       "allocation_reversal",
       "receipt_allocation",
@@ -840,10 +854,103 @@ export async function createDemoCompany(): Promise<string> {
       null,
     );
   }
+  // Older work, invoiced and paid in full by cheque: its tickets become fully paid, so they go on
+  // draft driver and broker bills (or are held where a rate or GST/HST status is missing).
+  const cheque = (await listPaymentMethods(admin)).find((m) => m.name === "Cheque")!;
+  for (const [customer, before, ref] of [
+    [bluewater, d(-10), "CHQ 004512"],
+    [stonebridge, d(-7), "CHQ 118803"],
+  ] as const) {
+    const older = (await listApprovedUnbilled(admin, customer))
+      .filter((t) => t.service_date < before)
+      .map((t) => t.workslip_id);
+    if (older.length === 0) continue;
+    const inv = await createInvoiceDraft(admin, { customer_id: customer });
+    await addTicketsToDraft(admin, inv.id, { workslip_ids: older, revision: 1 });
+    await issueInvoice(admin, inv.id, { revision: 2 });
+    const open = (await openTickets(admin, customer)).filter((t) => t.invoice_id === inv.id);
+    await postReceipt(
+      admin,
+      {
+        customer_id: customer,
+        received_on: today,
+        payment_method_id: cheque.id,
+        reference: ref,
+        amount: centsToInput(open.reduce((sum, t) => sum + t.open, 0)),
+        allocations: JSON.stringify(open.map((t) => ({ line_id: t.line_id, amount: centsToInput(t.open) }))),
+      },
+      null,
+    );
+  }
+  await demoBills(admin, today);
   const draft = await createInvoiceDraft(admin, { customer_id: stonebridge });
   await addTicketsToDraft(admin, draft.id, { workslip_ids: await recent(stonebridge, d(-7)), revision: 1 });
 
   return companyId;
+}
+
+/**
+ * Driver and broker bills: the tickets Bluewater paid in full are already on draft bills. Approve
+ * and pay the first driver bill so the whole cycle shows, and record the broker's own invoice for
+ * its tickets so the GST/HST input tax credit review has something to decide. The rest stay drafts.
+ */
+async function demoBills(admin: Ctx, today: string) {
+  const drafts = await listBills(admin, { status: ["draft"] });
+  const eft = (await listPaymentMethods(admin)).find((m) => m.name === "EFT")!;
+  const driverDraft = drafts.find((b) => b.payee_type === "driver" && b.lines > 0);
+  if (driverDraft) {
+    const bill = await getBill(admin, driverDraft.id);
+    await approveBill(admin, bill.id, { revision: bill.revision }, null);
+    const approved = await getBill(admin, bill.id);
+    await recordSettlement(
+      admin,
+      bill.id,
+      {
+        settled_on: today,
+        payment_method_id: eft.id,
+        reference: "EFT-OUT 5501",
+        amount: centsToInput(approved.frozen!.gross),
+        note: "Paid by online banking",
+      },
+      null,
+    );
+  }
+  const brokerDraft = drafts.find((b) => b.payee_type === "broker");
+  if (brokerDraft) {
+    const bill = await getBill(admin, brokerDraft.id);
+    const lines = bill.lines.filter((l) => l.status === "active");
+    const [registration] = await listTaxRegistrations(admin, "broker", brokerDraft.payee_id);
+    await recordSupplierDocument(
+      admin,
+      {
+        payee_type: "broker",
+        payee_id: brokerDraft.payee_id,
+        kind: "invoice",
+        number: "DEMO-INV-4471",
+        document_date: today,
+        received_on: today,
+        net: centsToInput(bill.totals.net),
+        tax: centsToInput(bill.totals.tax),
+        total: centsToInput(bill.totals.gross),
+        shown_supplier_name: brokerDraft.payee_name,
+        shown_registration: registration?.gst_hst_number ?? null,
+        shows_tax: "on",
+        shows_buyer: "on",
+        shows_description: "on",
+        shows_terms: "on",
+        business_use_pct: "100",
+        lines: JSON.stringify(
+          lines.map((l) => ({
+            workslip_id: l.workslip_id,
+            net: centsToInput(l.net),
+            tax: centsToInput(l.tax),
+          })),
+        ),
+      },
+      demoPdf([`${brokerDraft.payee_name} - synthetic demo invoice`, "DEMO-INV-4471"]),
+      null,
+    );
+  }
 }
 
 export async function ensureDemo(): Promise<{ created: boolean; companyId: string }> {

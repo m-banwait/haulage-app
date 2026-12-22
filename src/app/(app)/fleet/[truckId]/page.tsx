@@ -10,6 +10,8 @@ import {
 } from "@/app/actions/fleet";
 import { truckInvoices } from "@/domain/billingReports";
 import { truckCollections } from "@/domain/collections";
+import { truckCosts } from "@/domain/payableViews";
+import { canSeeBills } from "@/domain/payables";
 import { listPayees } from "@/domain/directory";
 import { INVOICE_STATUS_LABEL } from "@/domain/invoices";
 import { getTruck, listAssignments, listTruckDocuments, listUnitNumbers } from "@/domain/fleet";
@@ -18,6 +20,7 @@ import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { formatQuantity, sumDecimals } from "@/lib/quantities";
 import { ActionForm, SelectField, SubmitButton, TextAreaField, TextField } from "@/components/forms";
+import { TruckCostsTab } from "@/components/bill-parts";
 import { CollectionBadge } from "@/components/receipt-parts";
 import { Badge, Dash, EmptyState, Notice, PageHeader, PayeeLabel, StatusBadge, Tabs } from "@/components/ui";
 import { can } from "@/server/context";
@@ -26,7 +29,7 @@ import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Truck" };
 
-type Tab = "workslips" | "invoices" | "collections" | "assignments" | "numbers" | "documents";
+type Tab = "workslips" | "invoices" | "collections" | "costs" | "assignments" | "numbers" | "documents";
 
 function fmtBytes(n: string) {
   const v = Number(n);
@@ -47,15 +50,18 @@ export default async function TruckPage({
   const billing = can(ctx, "invoice.manage");
   // Customer payments by ticket: for people who see invoices or receipts.
   const money = billing || can(ctx, "receipt.post") || can(ctx, "receipt.reverse");
+  // What the driver or broker is owed per ticket: for people who work with bills.
+  const bills = canSeeBills(ctx);
   const tab: Tab =
     sp.tab === "assignments" ||
     sp.tab === "numbers" ||
     sp.tab === "documents" ||
     (sp.tab === "invoices" && billing) ||
-    (sp.tab === "collections" && money)
+    (sp.tab === "collections" && money) ||
+    (sp.tab === "costs" && bills)
       ? sp.tab
       : "workslips";
-  const [work, assignments, numbers, documents, drivers, invoiced, collected] = await Promise.all([
+  const [work, assignments, numbers, documents, drivers, invoiced, collected, costs] = await Promise.all([
     listWorkslips(ctx, { truckId: truck.id }, { sort: sp.sort ?? "service_date", dir: sp.dir ?? "desc" }),
     listAssignments(ctx, truck.id),
     listUnitNumbers(ctx, truck.id),
@@ -63,6 +69,7 @@ export default async function TruckPage({
     truck.ownership === "own" ? listPayees(ctx, "driver") : Promise.resolve([]),
     billing ? truckInvoices(ctx, truck.id) : Promise.resolve(null),
     money ? truckCollections(ctx, truck.id) : Promise.resolve(null),
+    bills && tab === "costs" ? truckCosts(ctx, truck.id) : Promise.resolve(null),
   ]);
   const manage = can(ctx, "fleet.manage");
   const enter = can(ctx, "workslip.enter");
@@ -179,6 +186,7 @@ export default async function TruckPage({
                     },
                   ]
                 : []),
+              ...(bills ? [{ key: "costs", label: "Driver or broker costs", href: tabHref("costs") }] : []),
               {
                 key: "assignments",
                 label: "Assignments",
@@ -524,6 +532,7 @@ export default async function TruckPage({
             <TruckInvoicesTab data={invoiced} collected={collected?.summary ?? null} truckId={truck.id} />
           ) : null}
           {tab === "collections" && collected ? <TruckCollectionsTab data={collected} /> : null}
+          {tab === "costs" && costs ? <TruckCostsTab data={costs} /> : null}
 
           {tab === "documents" ? (
             <section className="card flush" aria-label="Documents">

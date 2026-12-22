@@ -1,22 +1,23 @@
 # Implementation status
 
-**Current target: v0.3 — receipts and ticket allocation.** Built and checked on 21 December 2026.
-v0.4 (driver and broker bills) has not started.
+**Current target: v0.4 — driver and broker bills.** Built and checked on 22 December 2026.
+v0.5 (the GST/HST return and period close) has not started.
 
-v0.1 (company setup and manual entry) and v0.2 (invoicing) were finished on 21 December 2026. Added
-on request after v0.1: full use of wide and ultrawide screens, and a company logo.
+v0.1 (company setup and manual entry), v0.2 (invoicing) and v0.3 (receipts) were finished on
+21 December 2026. Added on request after v0.1: full use of wide and ultrawide screens, and a company
+logo.
 
-Evidence for every row below, as of v0.3:
+Evidence for every row below, as of v0.4:
 
 | Check | Result |
 | --- | --- |
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 130 pass |
+| Unit and database tests (`npm test`) | 174 pass (44 of them for v0.4) |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 28 pass |
-| Docker (`docker compose up -d --build`) | Backup taken first. Database change 0007 applied by itself. Healthy; sign-in and the receipt pages checked on port 3000. Your own company's records were compared before and after, and are unchanged. Both companies received the standard payment methods and receipt numbering. |
+| Browser tests (`npm run e2e`) | 35 pass (7 of them for v0.4) |
+| Docker (`docker compose up -d --build`) | Backup taken first. Database change 0008 applied by itself. Healthy; sign-in, the bill pages, the bill settings and the new report checked on port 3000. Your own company's records were compared before and after, and are unchanged. Both companies received bill settings and DB-1001 / BB-1001 numbering. |
 | AWS plan (`terraform validate`) | Pass for staging and production; not applied |
 
 Test files:
@@ -24,6 +25,26 @@ Test files:
 - `tests/unit/` covers dates, quantities, money and HST rounding, the GST/HST calendar and roles.
 - `tests/integration/` covers database rules, using the `haulage_test` database.
 - `tests/e2e/` holds the Playwright browser tests.
+
+## v0.4 workplan items
+
+| ID | What it covers | Main code | Tests | Outstanding |
+| --- | --- | --- | --- | --- |
+| **Release gate** | The section 9 worked example: receipt A drafts $350 for North Broker and $180 for the driver while T02 waits; receipt B adds T02 ($630); reversing $100 withdraws it; reapplying restores exactly one line; losing coverage after payment opens one exception | `src/domain/payables.ts` `reconcilePayables` | `payables.test.ts` "worked example: drafts follow full payment of each ticket" (5 tests) and "worked example step 4" | None |
+| **Fleet acceptance test** | 20 trucks on one invoice: 10 drivered and 6 brokered paid gives 10 and 6 draft lines with truck 19 waiting; full payment gives 12 driver lines across 12 drivers and 8 on one broker draft; two brokers see only their own trucks; both, neither or the wrong payee is refused | `payable_obligation`, `bill_line` checks in `0008_payables.sql` | "one payee per ticket and the 20-truck job" (3 tests), "two brokers each see only their own trucks" | None |
+| **B01** | After every allocation, reversal, move, receipt reversal or invoice credit, the affected tickets are checked again; a ticket must be fully paid including tax; holds with a reason and owner (no rate, GST/HST status unknown, purchase tax under review, by hand); Check again retries without re-entering the receipt; waiting list with due dates, approaching and overdue flags | `reconcilePayables`, `payable_hold`, `recheckHolds`, `ticketPays`, Waiting and Holds tabs | "a ticket one cent short is never drafted", "holds a fully paid ticket with no rate or registration…", "releases the holds by itself once the registration and a rate are recorded", "holds a drafted ticket by hand…" | None |
+| **B02** | Separate Driver bills and Broker bills; each line shows work date, ticket, truck, job, quantity, unit, pay rate, GST/HST and amount, with the customer payment behind it; one open draft per payee and pay period; payee PDF without customer prices, receipts or margins | `bill`, `bill_line`, `src/components/bill-queue.tsx`, `/bills/[id]`, `src/server/billDocuments.ts` | "receipt A…", "freezes the approved bill, numbers it and stores a pay statement"; e2e approve flow and PDF | None |
+| **B03** | Approval checks coverage and totals again, refuses a stale preview, numbers and freezes the bill; full external payment with date, method and reference; linked correction with reason; cancel with reason; audited pay override | `approveBill`, `recordSettlement`, `correctSettlement`, `cancelBill`, `setObligationAmount` | "refuses an approval made from a stale preview", "corrects a payment recorded by mistake…", "cancels an approved, unpaid bill…", "sets one ticket's pay by hand with a reason"; e2e "approve a draft driver bill… record the payment" | Part payments are not recorded, as planned for v1 |
+| **B04** | One obligation per ticket across retries; draft line withdrawn and empty draft closed; approved bill put on hold until re-approved; paid bill keeps its payment and opens one exception; replays add nothing | `payable_obligation_one_per_ticket`, `bill_line_one_active_uq`, `payable_exception` | "reversing $100 of B withdraws T02…", "puts an approved bill on hold…", "keeps the $630 payment, opens one exception…", "withdraws the line and closes the empty draft when the invoice is credited" | None |
+| **B05** | Supplier invoices and credit or debit notes recorded at any time, linked ticket by ticket, compared with agreed pay; the same number or ticket cannot be booked twice; payment made before the customer paid is recorded against the ticket and never proposed again | `src/domain/supplierDocs.ts`, `supplier_document`, `recordEarlySettlement`, `/bills/supplier-invoices` | "records the driver's $600 + $78 invoice before the customer pays…", "refuses the same document twice…", "records a payment made before the customer paid…" | None |
+| **T02** (v0.4 part) | Purchase GST/HST per payee: standard (by registration on the work date), zero-rated freight for reviewed broker interlining only, or under review (held); drivers never zero-rated; a reason is required | `setPurchaseTaxRule`, `broker_zero_rated_reviewed` check, payee page | "purchase GST/HST rules" (3 tests) | None |
+| **T04** | Input tax credits from supplier evidence, not from the proposed bill; evidence tier by amount ($100 and $500 thresholds), registration on the date, business-use percentage, claim deadline; claimed once, in an open period, by a tax reviewer; differences need confirmation | `src/lib/itcEvidence.ts`, `decideItc`, `purchase_tax_event` | Unit tests for the tiers and the $78 credit; "claims $78 once…", "a later draft, approval and settlement add no second credit", "defers unexpected tax from a zero-rated broker…"; e2e claim | Purchase-side figures feed the return in v0.5 |
+| **T05** (v0.4 part) | A supplier credit note reduces a claimed credit once; crediting a customer invoice takes its tickets off drafts or holds the bill | `itc_reduced` events, `creditInvoice` → `reconcilePayables` | "a supplier credit note on a claimed invoice reduces the credit once" | None |
+| **FL04** (v0.4 part) | Truck page → Driver or broker costs: agreed cost by status and estimated gross margin (rates permission only); each workslip shows its pay; each driver and broker page shows their pay and bills | `truckCosts`, `ticketPayable`, `payeeBills` | e2e axe scan of the costs tab, workslip and driver pages | None |
+| **Reports (§5, v0.4)** | Bills and payees by status with margin for authorized users; Overview card of bills to approve, to pay and held; search finds bills and supplier invoices | `src/components/bill-reports.tsx`, `billsOverview`, `src/domain/search.ts` | e2e axe scan of the report and Overview | None |
+| **Settings (§5, v0.4)** | Pay period and its first day, days to pay, bill prefixes and next numbers (never back over used numbers), who may approve and record payments, optional second person | `/settings/bills`, `updateBillSettings` | "lets an administrator change pay periods and numbering, but never back", "refuses bills to a clerk and lets finance approve unless only administrators may" | None |
+| **UI04** | Driver and broker queues with waiting, held, draft, approved and paid totals; each line opens its ticket and customer payment; supplier evidence kept apart from the proposed bill; holds explained beside the row; approval separate from recording the payment | `src/components/bill-queue.tsx`, `src/components/bill-parts.tsx`, `/bills/[id]` | `bills.spec.ts`: full flow, ITC claim, holds, clerk denied, axe scan on 15 pages in both themes, screenshots at 4 widths | Same open checks as UI01 (200% zoom, keyboard walk-through) |
+| **Access** | Administrator and Finance work with bills; Settings can limit approval or payment to Administrators and require a second person; clerks and reviewers see no bills | `bill.manage`, `bill.approve`, `settlement.record`, `tax.review` | "refuses bills to a clerk…", "refuses supplier documents to a clerk"; e2e "a clerk has no access to bills" | None |
 
 ## v0.3 workplan items
 
@@ -92,11 +113,14 @@ What `appearance.spec.ts` checks:
 What UI01 still needs:
 
 - Checks for 200% zoom, reduced motion and a full keyboard walk-through have not been run yet. The styles support reduced motion, and focus rings are visible, but neither is tested.
-- The invoice builder (v0.2) and the receipt screen (v0.3) keep their totals in a panel that stays in view. Bills (v0.4) still need theirs.
+- The invoice builder (v0.2), the receipt screen (v0.3) and the bill page (v0.4) keep their totals in a panel beside the lines.
 
-## Not in v0.3 (by plan)
+## Not in v0.4 (by plan)
 
-- Driver and broker bills (v0.4), and the GST/HST return worksheet and period close (v0.5).
+- The GST/HST return worksheet and period close (v0.5). Claimed input tax credits are recorded and
+  will feed the return.
+- Part payments to a driver or broker, and paying several bills with one payment record.
+- Sending money from the app. Bills are paid outside the app and recorded here.
 - Bad debts, refunds paid back to a customer, and receipts in other currencies.
 - Sending email from the app. Invoices, receipts and statements are downloaded and sent by you.
 - Restoring from a backup (v1.0, L04). The backup command already saves the database and the

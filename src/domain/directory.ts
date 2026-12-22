@@ -15,6 +15,7 @@ import {
   revisionField,
 } from "@/server/validation";
 import { isUuid, likePattern, lockRow, updateWithRevision } from "./common";
+import { recheckPayee } from "./payables";
 
 const address = {
   email: optText(200),
@@ -392,7 +393,9 @@ export async function addTaxRegistration(
             verified_on: data.verified_on,
           },
         });
-        return { id: row.id };
+        // Fully paid tickets held for an unknown registration can now go on a bill.
+        const r = await recheckPayee(tx, ctx, payeeId, "GST/HST registration recorded");
+        return { id: row.id, drafted: r.drafted.length };
       },
     );
   });

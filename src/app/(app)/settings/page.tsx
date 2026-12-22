@@ -3,6 +3,7 @@ import {
   Building2,
   DollarSign,
   FileText,
+  HandCoins,
   History,
   KeyRound,
   MapPin,
@@ -72,6 +73,13 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         description: "Payment methods, receipt numbering and who may reverse or move posted money.",
         icon: <Wallet size={20} aria-hidden />,
         permission: "receipt.post",
+      },
+      {
+        href: "/settings/bills",
+        title: "Driver and broker bills",
+        description: "Pay periods, payee terms, bill numbering and who may approve bills or record payments.",
+        icon: <HandCoins size={20} aria-hidden />,
+        permission: "bill.manage",
       },
       {
         href: "/settings/history",

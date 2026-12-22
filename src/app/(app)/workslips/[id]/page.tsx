@@ -10,6 +10,8 @@ import {
 } from "@/app/actions/workslips";
 import { ticketCollection } from "@/domain/collections";
 import { CollectionBadge } from "@/components/receipt-parts";
+import { WorkslipPayCard } from "@/components/bill-parts";
+import { payMethods, ticketPayable } from "@/domain/payableViews";
 import { INVOICE_STATUS_LABEL, reopenBlock, ticketInvoiceFacts } from "@/domain/invoices";
 import { approvalRates, formatRate } from "@/domain/rates";
 import {
@@ -19,7 +21,7 @@ import {
   SOURCE_LABEL,
   type WorkslipDetail,
 } from "@/domain/workslips";
-import { formatDate, formatDateTime } from "@/lib/dates";
+import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { formatCents } from "@/lib/money";
 import { BASIS_LABEL, formatQuantity } from "@/lib/quantities";
@@ -91,11 +93,13 @@ export default async function WorkslipPage({
           payeeRateId: ws.approval.payee_rate_id,
         })
       : null;
-  const [invoiceFacts, reopenBlocked, collection] = await Promise.all([
+  const [invoiceFacts, reopenBlocked, collection, payable] = await Promise.all([
     can(ctx, "invoice.manage") ? ticketInvoiceFacts(ctx, ws.id) : Promise.resolve(null),
     canReview && ws.status === "approved" ? reopenBlock(db(), ctx.companyId, ws.id) : Promise.resolve(null),
     ticketCollection(ctx, ws.id),
+    ws.status === "approved" ? ticketPayable(ctx, ws.id) : Promise.resolve(null),
   ]);
+  const methods = payable?.rights.settle ? await payMethods(ctx) : [];
   const undecided = review.duplicates.filter((d) => d.decision === null);
   const nextInQueue =
     sp.from === "review" ? "/workslips/review?approved=" + encodeURIComponent(ws.number) : "";
@@ -551,6 +555,10 @@ export default async function WorkslipPage({
               ) : null}
               <p className="meta">Customer payment only. Driver and broker pay is tracked separately.</p>
             </section>
+          ) : null}
+
+          {payable ? (
+            <WorkslipPayCard data={payable} methods={methods} today={todayIn(ctx.timezone)} />
           ) : null}
 
           <section className="card" aria-labelledby="evidence-h">

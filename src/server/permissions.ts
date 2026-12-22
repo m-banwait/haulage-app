@@ -17,8 +17,9 @@ export const PERMISSIONS = [
   "invoice.manage",
   "receipt.post", // record receipts and apply money to tickets
   "receipt.reverse", // reverse or move posted money (Settings → Receipts can limit it to Administrators)
-  "bill.approve",
-  "settlement.record",
+  "bill.manage", // see driver and broker bills, resolve holds, record supplier invoices
+  "bill.approve", // approve bills (Settings → Bills can limit it to Administrators)
+  "settlement.record", // record payments made outside the app
   "tax.review",
   "period.close",
 ] as const;
@@ -48,7 +49,8 @@ export const ROLES: Record<RoleKey, { label: string; description: string; permis
   },
   finance: {
     label: "Finance",
-    description: "Prices and pay rates, invoices, receipts, GST/HST setup and the change history.",
+    description:
+      "Prices and pay rates, invoices, receipts, driver and broker bills, GST/HST and the change history.",
     permissions: [
       "rates.view",
       "rates.manage",
@@ -58,6 +60,7 @@ export const ROLES: Record<RoleKey, { label: string; description: string; permis
       "invoice.manage",
       "receipt.post",
       "receipt.reverse",
+      "bill.manage",
       "bill.approve",
       "settlement.record",
       "tax.review",

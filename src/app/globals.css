@@ -515,7 +515,9 @@ kbd {
   gap: 2px;
   background: var(--surface);
 }
-.segmented button {
+.segmented button,
+.segmented a {
+  text-decoration: none;
   border: 0;
   background: transparent;
   color: var(--text-2);
@@ -529,7 +531,8 @@ kbd {
   font-size: 13px;
   cursor: pointer;
 }
-.segmented button[aria-pressed="true"] {
+.segmented button[aria-pressed="true"],
+.segmented a[aria-current="page"] {
   background: var(--nav-bg);
   color: var(--nav-fg);
   font-weight: 600;
@@ -1375,6 +1378,7 @@ details.panel > .panel-body {
   }
   .btn,
   .segmented button,
+  .segmented a,
   input,
   select {
     min-height: 44px;

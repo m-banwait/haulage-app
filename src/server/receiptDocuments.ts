@@ -90,7 +90,10 @@ interface Column {
   align: Align;
 }
 
-function kit(info: { Title: string; Author: string; Subject: string }) {
+/** Shared page layout for app-made documents (receipts, statements, pay statements). */
+export const LAYOUT = { LEFT, RIGHT, WIDTH, MUTED, RX, RW };
+
+export function kit(info: { Title: string; Author: string; Subject: string }) {
   const doc = new PDFDocument({
     size: "LETTER",
     margins: { top: TOP, bottom: 40, left: LEFT, right: 612 - RIGHT },

@@ -1,9 +1,9 @@
-# Haulage app — v0.3
+# Haulage app — v0.4
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
-manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, and
-customer receipts applied ticket by ticket, with statements and aging. Driver and broker bills and the
-GST/HST return arrive in later versions.
+manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, customer
+receipts applied ticket by ticket, with statements and aging, and driver and broker bills with their
+invoices and input tax credits. The GST/HST return arrives in a later version.
 
 Everything runs on this computer only. Nothing is sent to the internet.
 
@@ -42,17 +42,24 @@ The demo company is **Ridgeline Haulage (Demo) Ltd.** All its people, trucks and
 
 | Email | Password | Can do |
 | --- | --- | --- |
-| admin@demo.test | haulage-demo | Everything, including settings, rates, invoices and receipts |
-| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates, invoices or receipts. |
-| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve, or see rates, invoices or receipts. |
+| admin@demo.test | haulage-demo | Everything, including settings, rates, invoices, receipts and bills |
+| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates, invoices, receipts or bills. |
+| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve, or see rates, invoices, receipts or bills. |
 
-The demo company comes with one issued invoice (INV-1001, for Bluewater Paving), one draft (for
-Stonebridge Aggregates), and one receipt (RC-1001). The receipt pays part of INV-1001 and leaves
-$25.00 not yet applied.
+The demo company comes with:
 
-If you installed the app before v0.3, the demo has no receipt yet. Run
-`docker compose run --rm reset-demo` to reload the demo with it. This also removes anything you
-added to the demo company yourself, such as test tickets or trucks.
+- an issued invoice for Bluewater Paving (INV-1001) and a receipt (RC-1001) that pays part of it
+  and leaves $25.00 not yet applied;
+- older Bluewater and Stonebridge work, invoiced and paid in full by cheque. Its tickets are on
+  draft driver and broker bills, ready to approve;
+- one driver bill already approved and paid (DB-1001);
+- two tickets held because a driver's GST/HST registration is not recorded;
+- the broker's own invoice DEMO-INV-4471, waiting for the input tax credit decision;
+- a draft invoice for Stonebridge Aggregates.
+
+If you installed the app before v0.4, the demo has no bills yet. Run
+`docker compose run --rm reset-demo` to reload the demo with them. This also removes anything you
+added to the demo company yourself, such as test tickets or trucks. Your own company is not touched.
 
 ## Everyday commands
 
@@ -240,6 +247,87 @@ a new version.
 - Each invoice shows what is paid on each ticket. Each truck has a **Collections** tab, and each
   workslip shows its customer payment.
 
+## Driver and broker bills
+
+Only the Administrator and Finance roles can see bills. Find them under **Billing → Driver bills**
+and **Billing → Broker bills**. The app never sends money. You pay drivers and brokers as you do
+today, then record it here.
+
+### Before your first real bill
+
+1. **Settings → Driver and broker bills**: choose the pay period (weekly, every two weeks, twice a
+   month or monthly), the days you take to pay, and the bill numbers (DB-1001 for drivers and
+   BB-1001 for brokers, to start). You can also choose who may approve bills and record payments.
+2. **Settings → Rates**: give each driver and broker a pay rate for the units they work in. A ticket
+   with no pay rate on its work date is held.
+3. Each driver's and broker's page: record whether they are registered for GST/HST on the work date.
+   A ticket for someone whose status is not recorded is held.
+4. A broker who does only qualifying interlining can be set to **zero-rated freight** on their page,
+   under **Purchase GST/HST**, with a reason. Drivers are never zero-rated.
+
+### How tickets get onto a bill
+
+A ticket goes on a draft bill as soon as its customer has paid it **in full, tax included**. Other
+unpaid tickets on the same invoice do not matter. Drivered work goes only on the driver's bill, and
+brokered work only on the broker's bill. Each driver or broker has one draft per pay period. The
+amount is their agreed rate times the approved quantity, plus GST/HST if they are registered. It is
+never the customer's price.
+
+When you post a receipt, its review says which tickets go on which draft bill, and which are held.
+
+- **Waiting** lists approved work the customer has not fully paid yet, with the date the driver or
+  broker is due to be paid.
+- **Holds** lists fully paid tickets that cannot go on a bill yet, with the reason. Fix the reason
+  (for example add the missing rate), then choose **Check again**. You can also hold a ticket by
+  hand from its bill.
+
+### Approve a bill and record the payment
+
+1. Open the draft bill. Check the tickets, amounts and customer payments.
+2. Choose **Approve**. The bill gets its number, its totals are frozen, and a pay statement PDF is
+   saved. The pay statement never shows customer prices or receipts.
+3. Pay the driver or broker outside the app, for example by online banking.
+4. Open the bill again and fill in **Record the payment**: the date, how it was paid and the
+   reference. Choose **Mark paid**.
+
+If a payment was recorded by mistake, use **Correct this payment record** on the bill. An approved
+bill that is not paid yet can be cancelled with a reason. Its tickets go back on a new draft.
+
+### When a customer payment is taken back
+
+If money comes off a ticket later (a reversal, a bounced cheque or a credited invoice):
+
+- on a draft bill, the ticket is taken off the draft;
+- on an approved bill, the whole bill is put on hold and cannot be marked paid;
+- on a bill already paid, nothing is changed and an exception appears under **Exceptions** for
+  finance to look at. Nothing is recovered automatically.
+
+The receipt and invoice pages warn you about this before you make the change.
+
+### A driver's or broker's own invoice
+
+When a driver or broker sends you their invoice, record it with **Record driver invoice** (or
+**Record broker invoice**). Tick the tickets it covers and attach the document. The app compares it
+with the agreed pay, ticket by ticket, and flags differences. The bill still pays the agreed rate.
+
+The same document supports your input tax credit (ITC) on the GST/HST you pay them. Someone with
+the GST/HST review permission opens the document and chooses **Claim**. If something required is
+missing, such as the supplier's registration number, the claim waits until it is added. A
+document can be claimed only once. A credit note from the supplier reduces the claim.
+
+### Paid before the customer paid
+
+If you already paid a driver or broker for a ticket, open the ticket's workslip page and use
+**Paid already, outside the app?** in the **Driver and broker pay** card. That ticket is never
+proposed for payment again.
+
+### Reports
+
+- **Reports → Bills and payees** shows, for each driver and broker, what is waiting, held, on a
+  draft, approved and paid. Administrators and Finance also see the margin.
+- Each truck has a **Driver or broker costs** tab, and each driver's and broker's page shows their
+  pay and bills.
+
 ## Where the data is
 
 Docker keeps the data in two storage areas, called volumes, on this computer:
@@ -289,5 +377,5 @@ to `test-results/screenshots`.
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1, v0.2 and v0.3 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
+See [STATUS.md](STATUS.md) for what v0.1 to v0.4 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

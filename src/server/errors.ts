@@ -103,6 +103,20 @@ const CONSTRAINT_MESSAGES: Record<string, { message: string; field?: string }> =
     message: "Explain why an internal reference is used instead of the ticket number.",
     field: "internal_reference_reason",
   },
+  supplier_document_number_uq: {
+    message: "A document with this number from this supplier is already recorded. It cannot be booked twice.",
+    field: "number",
+  },
+  bill_line_one_active_uq: {
+    message: "This ticket is already on a bill. Reload the page.",
+  },
+  bill_settlement_active_uq: { message: "A payment is already recorded for this bill. Reload the page." },
+  obligation_settlement_active_uq: { message: "A payment is already recorded for this ticket." },
+  purchase_tax_event_source_uq: { message: "This input tax credit has already been claimed." },
+  broker_zero_rated_reviewed: {
+    message: "Zero-rated freight needs a written reason from a tax reviewer.",
+    field: "reason",
+  },
 };
 
 export function fromDatabaseError(err: unknown): AppError | null {

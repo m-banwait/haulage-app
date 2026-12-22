@@ -1,6 +1,7 @@
 import { Download, FileText, Plus } from "lucide-react";
 import Link from "next/link";
 import { classifyUnappliedAction, decideAdvanceAction, reverseReceiptAction } from "@/app/actions/receipts";
+import { billConsequences } from "@/domain/payables";
 import { getReceipt, openTickets, TREATMENT_LABEL, type ReceiptDetail } from "@/domain/receipts";
 import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
@@ -46,6 +47,14 @@ export default async function ReceiptPage({
         }))
       : [];
   const active = d.allocations.filter((a) => a.active > 0);
+  // What taking money off a ticket would do to the driver or broker bill it is on.
+  const onBills =
+    posted && d.canReverse
+      ? await billConsequences(ctx, [...new Set(active.map((a) => a.workslip_id))])
+      : new Map();
+  const reverseBills = [...new Set(active.map((a) => a.workslip_id))]
+    .filter((w) => onBills.has(w))
+    .map((w) => `${active.find((a) => a.workslip_id === w)!.workslip_number}: ${onBills.get(w)}`);
 
   return (
     <>
@@ -210,6 +219,9 @@ export default async function ReceiptPage({
                     {a.workslip_number} on {a.invoice_number} · {formatCents(a.active)} applied
                   </summary>
                   <div className="panel-body">
+                    {onBills.has(a.workslip_id) ? (
+                      <p className="small warn-text">{onBills.get(a.workslip_id)}</p>
+                    ) : null}
                     <AllocationActions
                       allocation={{
                         id: a.id,
@@ -354,6 +366,13 @@ export default async function ReceiptPage({
                 For money that did not arrive, such as a returned cheque. Every ticket it paid opens again.
                 The receipt and its history stay on record.
               </p>
+              {reverseBills.length ? (
+                <ul className="plain-list small warn-text" aria-label="Driver and broker bills affected">
+                  {reverseBills.map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              ) : null}
               <details className="panel">
                 <summary>Reverse {r.number}</summary>
                 <div className="panel-body">
