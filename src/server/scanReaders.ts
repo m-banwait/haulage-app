@@ -16,9 +16,10 @@ import { pdfSubject } from "./scanFiles";
 /**
  * S02 · Ticket readers. Each call reads one set of pages and returns a Reading. The worker calls
  * two readers ("a" and "b") on the same pages without showing either the other's answer; code
- * then compares them. Only the worker holds the API key.
+ * then compares them.
  *
- * - "anthropic": Claude through the Anthropic API (needs ANTHROPIC_API_KEY).
+ * - "anthropic": Claude through the Anthropic API, with the API key of the company whose scan it is
+ *   (each company brings its own key; see src/domain/apiKeys.ts).
  * - "fake": a test reader that answers from a fixture stored in the PDF itself. It only runs
  *   against the test databases, never against your real data.
  */
@@ -205,7 +206,11 @@ function toReaderError(err: unknown): ReaderError {
   if (err instanceof Anthropic.APIConnectionTimeoutError)
     return new ReaderError("The reader did not answer in time.", "timeout", true);
   if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError)
-    return new ReaderError("The API key was refused. Check ANTHROPIC_API_KEY in .env.local.", "auth", false);
+    return new ReaderError(
+      "Anthropic refused the company's API key. An administrator can check it in Settings → Scanning.",
+      "auth",
+      false,
+    );
   if (err instanceof Anthropic.RateLimitError)
     return new ReaderError("The reading service is busy (rate limit). It will try again.", "rate", true);
   if (err instanceof Anthropic.BadRequestError)
@@ -331,30 +336,79 @@ export function isTestDatabase(url: string | undefined): boolean {
   return /\/haulage_(e2e|test)(\?|$)/.test(url ?? "");
 }
 
-/** The reader the worker uses, from its environment; null when reading is not set up. */
-export function readerFromEnv(env: Record<string, string | undefined> = process.env): {
-  reader: TicketReader | null;
+/** Makes the reader for one company's scans from that company's own API key. */
+export interface ReaderSource {
+  provider: "anthropic" | "fake";
+  model: string;
+  make(apiKey: string): TicketReader;
+}
+
+/** How the worker reads, from its environment; null (with the reason) when it does not read. */
+export function readerSourceFromEnv(env: Record<string, string | undefined> = process.env): {
+  source: ReaderSource | null;
   note: string;
 } {
   const choice = (env.SCAN_READER ?? "anthropic").toLowerCase();
   if (choice === "fake") {
     if (!isTestDatabase(env.DATABASE_URL))
-      return { reader: null, note: "The test reader only runs against the test databases." };
-    return { reader: fakeReader(), note: "Test reader" };
+      return { source: null, note: "The test reader only runs against the test databases." };
+    return {
+      source: { provider: "fake", model: "test-reader", make: () => fakeReader() },
+      note: "Test reader",
+    };
   }
   if (choice === "none")
-    return { reader: null, note: "AI reading is switched off for this worker (SCAN_READER=none)." };
-  const apiKey = env.ANTHROPIC_API_KEY?.trim();
-  if (!apiKey) return { reader: null, note: "No ANTHROPIC_API_KEY. Add it to .env.local and restart." };
+    return { source: null, note: "AI reading is switched off for this worker (SCAN_READER=none)." };
   const effort =
     (["low", "medium", "high", "xhigh", "max"] as const).find((e) => e === env.SCAN_EFFORT) ?? "medium";
+  const model = env.SCAN_MODEL?.trim() || "claude-opus-5-5";
+  const timeoutMs = Number(env.SCAN_TIMEOUT_SECONDS ?? 180) * 1000;
   return {
-    reader: anthropicReader({
-      apiKey,
-      model: env.SCAN_MODEL?.trim() || "claude-opus-5-5",
-      effort,
-      timeoutMs: Number(env.SCAN_TIMEOUT_SECONDS ?? 180) * 1000,
-    }),
-    note: "Claude",
+    source: {
+      provider: "anthropic",
+      model,
+      make: (apiKey) => anthropicReader({ apiKey, model, effort, timeoutMs }),
+    },
+    note: "Claude, with each company's own API key",
   };
+}
+
+// ---------------------------------------------------------------------------
+// Checking a key when an administrator saves it
+// ---------------------------------------------------------------------------
+
+export type KeyCheck =
+  | { status: "accepted"; note?: string }
+  | { status: "refused"; message: string }
+  | { status: "not_checked"; note: string };
+
+/** Asks Anthropic whether it accepts a key. It looks up the model only: nothing is read or billed. */
+export async function checkAnthropicKey(apiKey: string, model = "claude-opus-5-5"): Promise<KeyCheck> {
+  const client = new Anthropic({ apiKey, timeout: 15_000, maxRetries: 1 });
+  try {
+    await client.models.retrieve(model);
+    return { status: "accepted" };
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError)
+      return {
+        status: "refused",
+        message:
+          "Anthropic did not accept this key. Check that you copied all of it and that it has not been disabled.",
+      };
+    if (err instanceof Anthropic.PermissionDeniedError)
+      return {
+        status: "refused",
+        message:
+          "Anthropic recognised this key but it is not allowed to use the API. Check it in the Anthropic Console.",
+      };
+    if (err instanceof Anthropic.NotFoundError)
+      return {
+        status: "accepted",
+        note: `Anthropic accepted the key, but the model ${model} is not available to this account, so reading may fail.`,
+      };
+    return {
+      status: "not_checked",
+      note: "Anthropic could not be reached to check the key, so it was saved as entered. The first scan read will show whether it works.",
+    };
+  }
 }

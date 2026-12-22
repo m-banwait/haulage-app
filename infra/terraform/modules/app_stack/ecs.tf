@@ -61,6 +61,7 @@ locals {
   app_secrets = concat(local.db_secrets, [
     { name = "BETTER_AUTH_SECRET", valueFrom = aws_secretsmanager_secret.auth.arn },
     { name = "COGNITO_CLIENT_SECRET", valueFrom = aws_secretsmanager_secret.cognito_client.arn },
+    { name = "APP_SECRETS_KEY", valueFrom = aws_secretsmanager_secret.app_secrets_key.arn },
   ])
 }
 

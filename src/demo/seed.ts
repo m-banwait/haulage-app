@@ -60,6 +60,7 @@ export async function deleteDemoCompany(): Promise<boolean> {
   if (!id) return false;
   await withTx(async (tx) => {
     const tables = [
+      "company_secret",
       "scan_reading",
       "scan_job",
       "scan_ticket",

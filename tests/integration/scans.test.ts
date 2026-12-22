@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { ctxFor } from "@/domain/ctx";
+import { getApiKeyState, readCompanyApiKey, removeApiKey, saveApiKey } from "@/domain/apiKeys";
 import { heartbeat, runOnce, type WorkerOptions } from "@/domain/scanWorker";
 import {
   attachScanToWorkslip,
   getScan,
   getScanSettings,
   listScans,
+  readingState,
   readScanAgain,
   scanMetrics,
   scanOrigin,
@@ -16,21 +18,27 @@ import {
 import { getWorkslip, updateWorkslip } from "@/domain/workslips";
 import { resetDemo } from "@/demo/seed";
 import { pdfPageCount } from "@/server/scanFiles";
-import { fakeReader, type FakeFixture } from "@/server/scanReaders";
+import { ReaderError, fakeReader, type FakeFixture, type TicketReader } from "@/server/scanReaders";
+import { forgetSecretsKeyForTests } from "@/server/secrets";
 import { readStoredFile } from "@/server/storage";
 import type { Ctx } from "@/server/context";
 import { solidPng } from "../images";
 import { ticketPdf } from "../scanFixtures";
 import { db, fleet, join, newCompany, newUser, sql, submitted, ticket } from "./helpers";
 
+/** Invented; never sent anywhere (SCAN_KEY_CHECK is off in tests). */
+const TEST_KEY = "sk-ant-api03-invented-test-key-not-real-0000";
+
 const worker: WorkerOptions = {
-  reader: fakeReader(),
+  readers: { provider: "fake", model: "test-reader", make: () => fakeReader() },
   note: "Test reader",
   workerId: "test-worker",
   retrySeconds: [0, 0],
 };
 
 async function aiOn(ctx: Ctx, extra: Record<string, unknown> = {}) {
+  // Each company reads with its own key (BYOK), so the key comes first.
+  if (!(await getApiKeyState(ctx)).present) await saveApiKey(ctx, { api_key: TEST_KEY });
   const s = await getScanSettings(ctx);
   await updateScanSettings(ctx, { ai_enabled: "on", approve_data: "on", revision: s.revision, ...extra });
 }
@@ -333,6 +341,180 @@ describe("when reading fails or is off, the office still finishes the work", asy
   });
 });
 
+describe("each company reads scans with its own API key (bring your own key)", async () => {
+  const admin = await newUser("KeyAdmin");
+  const a = await newCompany(admin);
+
+  it("only an administrator can add or remove it, and only its last 4 characters are readable", async () => {
+    for (const role of ["office_clerk", "reviewer", "finance"] as const) {
+      const someone = await join(a.companyId, await newUser(`Key-${role}`), [role]);
+      await expect(saveApiKey(someone, { api_key: TEST_KEY })).rejects.toThrow(/permission/);
+      await expect(removeApiKey(someone)).rejects.toThrow(/permission/);
+    }
+    await expect(saveApiKey(a.ctx, { api_key: "hello" })).rejects.toThrow(/does not look like/);
+    await expect(
+      saveApiKey(a.ctx, { api_key: "sk-ant-admin01-invented-admin-key-not-real-0000" }),
+    ).rejects.toThrow(/Admin key/);
+
+    // Spaces and line breaks copied with the key are dropped.
+    const saved = await saveApiKey(a.ctx, { api_key: ` ${TEST_KEY.slice(0, 20)}\n${TEST_KEY.slice(20)} ` });
+    expect(saved.last4).toBe("0000");
+    const state = await getApiKeyState(a.ctx);
+    expect(state).toMatchObject({
+      present: true,
+      last4: "0000",
+      check_status: "not_checked",
+      readable: true,
+    });
+
+    // Stored encrypted: neither the table, the history nor the page data shows the key.
+    const rows = await db().many<Record<string, unknown>>(
+      sql`SELECT * FROM company_secret WHERE company_id = ${a.companyId}`,
+    );
+    expect(rows).toHaveLength(1);
+    const stored = rows.map((r) =>
+      Object.values(r).map((v) => (Buffer.isBuffer(v) ? v.toString("latin1") : String(v))),
+    );
+    expect(JSON.stringify(stored)).not.toContain("invented-test-key");
+    const history = await db().many<{ details: string }>(sql`
+      SELECT details::text AS details FROM audit_event
+      WHERE company_id = ${a.companyId} AND operation LIKE 'scan.api_key%'`);
+    expect(history.length).toBeGreaterThan(0);
+    expect(history.every((h) => !h.details.includes("invented-test-key"))).toBe(true);
+    expect(JSON.stringify(await readingState(a.ctx))).not.toContain("invented-test-key");
+
+    // Only the worker decrypts it, and only for its own company.
+    expect(await readCompanyApiKey(a.companyId)).toMatchObject({ ok: true, apiKey: TEST_KEY });
+    const other = await newCompany(await newUser("NoKeyCo"));
+    expect(await readCompanyApiKey(other.companyId)).toMatchObject({ ok: false });
+  });
+
+  it("a key Anthropic refuses is not saved; an accepted one replaces the old one", async () => {
+    const replacement = "sk-ant-api03-invented-replacement-key-1111";
+    await expect(
+      saveApiKey(
+        a.ctx,
+        { api_key: replacement },
+        { check: async () => ({ status: "refused", message: "Anthropic did not accept this key." }) },
+      ),
+    ).rejects.toThrow(/did not accept/);
+    expect(await getApiKeyState(a.ctx)).toMatchObject({ last4: "0000" });
+    await saveApiKey(a.ctx, { api_key: replacement }, { check: async () => ({ status: "accepted" }) });
+    expect(await getApiKeyState(a.ctx)).toMatchObject({ last4: "1111", check_status: "accepted" });
+    expect(await readCompanyApiKey(a.companyId)).toMatchObject({ ok: true, apiKey: replacement });
+  });
+
+  it("AI reading needs a key to turn on, and removing the key turns it off", async () => {
+    const c = await newCompany(await newUser("KeyFirst"));
+    await expect(
+      updateScanSettings(c.ctx, { ai_enabled: "on", approve_data: "on", revision: 0 }),
+    ).rejects.toThrow(/API key/);
+    await aiOn(c.ctx);
+    expect((await getScanSettings(c.ctx)).ai_enabled).toBe(true);
+    expect(await removeApiKey(c.ctx)).toEqual({ removed: true, aiTurnedOff: true });
+    expect((await getScanSettings(c.ctx)).ai_enabled).toBe(false);
+    expect((await getApiKeyState(c.ctx)).present).toBe(false);
+    expect(await removeApiKey(c.ctx)).toEqual({ removed: false, aiTurnedOff: false });
+  });
+
+  it("the worker uses the key of the company whose scan it reads", async () => {
+    const b = await newCompany(await newUser("KeyCoB"));
+    const keyA = "sk-ant-api03-invented-company-a-key-aaaa";
+    const keyB = "sk-ant-api03-invented-company-b-key-bbbb";
+    await saveApiKey(a.ctx, { api_key: keyA });
+    await saveApiKey(b.ctx, { api_key: keyB });
+    await aiOn(a.ctx);
+    await aiOn(b.ctx);
+    const used = new Map<string, string>();
+    const tracking: WorkerOptions = {
+      ...worker,
+      readers: {
+        provider: "fake",
+        model: "test-reader",
+        make: (key) => {
+          const r = fakeReader();
+          return {
+            ...r,
+            read: (call, which) => {
+              used.set(key, which);
+              return r.read(call, which);
+            },
+          };
+        },
+      },
+    };
+    const sa = await upload(a.ctx, { both: { tickets: [{ pages: [1], fields: fields("KEY-A") }] } });
+    const sb = await upload(b.ctx, { both: { tickets: [{ pages: [1], fields: fields("KEY-B") }] } });
+    await runOnce(tracking);
+    expect([...used.keys()]).toEqual(expect.arrayContaining([keyA, keyB]));
+    expect((await getScan(a.ctx, sa.id)).status).toBe("ready");
+    expect((await getScan(b.ctx, sb.id)).status).toBe("ready");
+  });
+
+  it("a key that cannot be read on this computer leaves scans to split by hand, until it is entered again", async () => {
+    const c = await newCompany(await newUser("MovedCo"));
+    await aiOn(c.ctx);
+    const queued = await upload(c.ctx, { both: { tickets: [{ pages: [1], fields: fields("MOVED-1") }] } });
+    expect(queued.status).toBe("queued");
+    // As after restoring a backup on another computer: the key was encrypted with another key.
+    await db().exec(
+      sql`UPDATE company_secret SET key_id = 'another-computer' WHERE company_id = ${c.companyId}`,
+    );
+    expect(await getApiKeyState(c.ctx)).toMatchObject({ present: true, readable: false });
+    const state = await readingState(c.ctx);
+    expect(state.willRead).toBe(false);
+    expect(state.message).toMatch(/cannot be read on this computer/);
+
+    await runOnce(worker);
+    const left = await getScan(c.ctx, queued.id);
+    expect(left.status).toBe("manual");
+    expect(left.error).toMatch(/cannot be read on this computer/);
+    const later = await upload(c.ctx, { both: { tickets: [{ pages: [1] }] } }, 2);
+    expect(later.status).toBe("manual");
+    expect((await getScan(c.ctx, later.id)).error).toMatch(/cannot be read on this computer/);
+    await expect(readScanAgain(c.ctx, queued.id, { revision: left.revision })).rejects.toThrow(
+      /cannot be read on this computer/,
+    );
+
+    await saveApiKey(c.ctx, { api_key: TEST_KEY });
+    expect(await getApiKeyState(c.ctx)).toMatchObject({ readable: true });
+    await readScanAgain(c.ctx, queued.id, { revision: (await getScan(c.ctx, queued.id)).revision });
+    await runOnce(worker);
+    expect((await getScan(c.ctx, queued.id)).status).toBe("ready");
+  });
+
+  it("a key Anthropic refuses while reading is marked refused, and the scan is left to the office", async () => {
+    const c = await newCompany(await newUser("RefusedCo"));
+    await aiOn(c.ctx);
+    const refusing: TicketReader = {
+      provider: "fake",
+      model: "test-reader",
+      read: async () => {
+        throw new ReaderError(
+          "Anthropic refused the company's API key. An administrator can check it in Settings → Scanning.",
+          "auth",
+          false,
+        );
+      },
+    };
+    const sub = await upload(c.ctx, { both: { tickets: [{ pages: [1] }] } });
+    await runOnce({ ...worker, readers: { provider: "fake", model: "test-reader", make: () => refusing } });
+    const s = await getScan(c.ctx, sub.id);
+    expect(s.status).toBe("failed");
+    expect(s.error).toMatch(/refused the company's API key/);
+    expect(await getApiKeyState(c.ctx)).toMatchObject({ check_status: "refused" });
+    expect((await readingState(c.ctx)).message).toMatch(/refused/);
+    // Entering the key again clears it.
+    await saveApiKey(c.ctx, { api_key: TEST_KEY });
+    expect(await getApiKeyState(c.ctx)).toMatchObject({ check_status: "not_checked" });
+  });
+
+  it("a key saved earlier can still be read after the worker restarts", async () => {
+    forgetSecretsKeyForTests();
+    expect(await readCompanyApiKey(a.companyId)).toMatchObject({ ok: true });
+  });
+});
+
 describe("monitoring the scan worker (C02)", () => {
   it("reports a stopped worker only while some company reads scans with AI", async () => {
     const { opsStatus } = await import("@/domain/ops");
@@ -348,7 +530,7 @@ describe("monitoring the scan worker (C02)", () => {
     expect(later.scanning.ai_companies).toBeGreaterThan(0);
     expect(later.scanning.worker_running).toBe(false);
     expect(later.problems).toContain(
-      "AI reading of scans is on, but the scan worker is not running or has no API key.",
+      "AI reading of scans is on, but the scan worker is not running or cannot read.",
     );
   });
 });

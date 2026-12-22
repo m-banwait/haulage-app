@@ -9,6 +9,7 @@ import { onceForRequest } from "@/server/idempotency";
 import { parsePageGroups, pdfPages, prepareScan } from "@/server/scanFiles";
 import { prepareGenerated, readStoredFile, writeStoredFile, type PreparedFile } from "@/server/storage";
 import { checkbox, optInt, optText, parseInput, revisionField } from "@/server/validation";
+import { apiKeyProblem, getApiKeyState } from "./apiKeys";
 import { isUuid } from "./common";
 import type { FieldSuggestion } from "./scanCompare";
 import type { ScanFlag } from "./scanMatching";
@@ -111,6 +112,14 @@ export async function updateScanSettings(ctx: Ctx, input: Record<string, unknown
         approve_data: "Tick this to confirm, or leave AI reading off.",
       });
     }
+    if (data.ai_enabled && !current.ai_enabled) {
+      // Scans are read with the company's own key, so it has to be there (and usable) first.
+      const problem = apiKeyProblem(await getApiKeyState(ctx, tx));
+      if (problem)
+        throw validation(`${problem} Add the key under "Anthropic API key" first, then turn on AI reading.`, {
+          ai_enabled: "Add the company's API key first.",
+        });
+    }
     await tx.exec(sql`
       INSERT INTO scan_settings (company_id, ai_enabled, data_approved_at, data_approved_by, data_approval_note,
         monthly_budget_cents, max_pages, updated_by)
@@ -163,17 +172,20 @@ export async function workerStatus(tx: Db = db()): Promise<WorkerStatus | null> 
 
 /** What happens to a new scan right now, in plain words. */
 export async function readingState(ctx: Ctx, tx: Db = db()) {
-  const [settings, worker, month] = await Promise.all([
+  const [settings, worker, month, apiKey] = await Promise.all([
     getScanSettings(ctx, tx),
     workerStatus(tx),
     monthCost(ctx, tx),
+    getApiKeyState(ctx, tx),
   ]);
   const overBudget =
     settings.monthly_budget_cents !== null && month >= settings.monthly_budget_cents * 10_000;
+  const keyProblem = apiKeyProblem(apiKey);
   let message: string;
   if (!settings.ai_enabled)
     message = "AI reading is off. Scans are stored and you split them into tickets by hand.";
   else if (overBudget) message = "This month's reading budget is used up. New scans are split by hand.";
+  else if (keyProblem) message = `AI reading is on, but scans cannot be read: ${keyProblem}`;
   else if (!worker || !worker.fresh)
     message = "AI reading is on, but the scan worker is not running. Scans wait until it starts.";
   else if (worker.reader === "none")
@@ -184,9 +196,10 @@ export async function readingState(ctx: Ctx, tx: Db = db()) {
   return {
     settings,
     worker,
+    apiKey,
     monthCostMicroUsd: month,
     overBudget,
-    willRead: settings.ai_enabled && !overBudget,
+    willRead: settings.ai_enabled && !overBudget && !keyProblem,
     readerWorking: Boolean(worker?.fresh && worker.reader !== "none"),
     message,
   };
@@ -279,6 +292,7 @@ export async function submitScan(
           JOIN workslip w ON w.id = a.workslip_id
           WHERE f.company_id = ${ctx.companyId} AND f.sha256 = ANY(${hashes}::text[]) ORDER BY w.number LIMIT 20`);
         const month = await monthCost(ctx, tx);
+        const keyProblem = settings.ai_enabled ? apiKeyProblem(await getApiKeyState(ctx, tx)) : null;
         const overBudget =
           settings.monthly_budget_cents !== null && month >= settings.monthly_budget_cents * 10_000;
         let status: ScanStatus;
@@ -288,6 +302,9 @@ export async function submitScan(
         else if (overBudget) {
           status = "manual";
           error = "This month's reading budget is used up, so this scan was not read. Split it by hand.";
+        } else if (keyProblem) {
+          status = "manual";
+          error = `${keyProblem} This scan was not read. Split it by hand.`;
         } else if (prepared.pageCount > settings.max_pages) {
           status = "manual";
           error = `This file has ${prepared.pageCount} pages; the limit for reading is ${settings.max_pages}. Split it by hand, or upload it in smaller files.`;
@@ -775,6 +792,8 @@ export async function readScanAgain(ctx: Ctx, id: string, input: { revision: unk
       throw validation("AI reading is off. Turn it on in Settings → Scanning first.");
     if (state.overBudget)
       throw validation("This month's reading budget is used up. Raise it in Settings → Scanning.");
+    const keyProblem = apiKeyProblem(state.apiKey);
+    if (keyProblem) throw validation(keyProblem);
     if (sub.status === "queued" || sub.status === "reading")
       throw validation("This scan is already waiting to be read.");
     if (sub.status === "closed") throw validation("This scan is closed. Reopen it first.");

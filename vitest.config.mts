@@ -37,6 +37,10 @@ export default defineConfig({
             DATABASE_URL: testDb,
             TEST_DATABASE_URL: testDb,
             FILE_STORAGE_DIR: mkdtempSync(path.join(tmpdir(), "haulage-test-files-")),
+            SECRETS_DIR: mkdtempSync(path.join(tmpdir(), "haulage-test-secrets-")),
+            APP_SECRETS_KEY: "",
+            // Test keys are never sent to Anthropic.
+            SCAN_KEY_CHECK: "off",
             DB_POOL_MAX: "5",
           },
         },

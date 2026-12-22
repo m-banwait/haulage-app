@@ -66,7 +66,7 @@ module "app" {
   # Web: 2 tasks (var.web_desired_count, one per AZ), 0.5 vCPU / 1 GB each.
   web_desired_count = var.web_desired_count
 
-  # v1.1 scan worker: 0 tasks until the Anthropic key is set (infra/README.md).
+  # v1.1 scan worker: 0 tasks until AI reading is approved (infra/README.md).
   worker_desired_count = var.worker_desired_count
   web_cpu              = 512
   web_memory           = 1024

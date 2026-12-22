@@ -51,9 +51,9 @@ output "auth_secret_arn" {
   value       = aws_secretsmanager_secret.auth.arn
 }
 
-output "anthropic_secret_arn" {
-  description = "v1.1 scan worker. Set its value once, only when AI reading is approved (see infra/README.md)."
-  value       = aws_secretsmanager_secret.anthropic.arn
+output "app_secrets_key_arn" {
+  description = "v1.1: encrypts companies' API keys (web app and scan worker). Set its value once after the first apply and never change it (see infra/README.md)."
+  value       = aws_secretsmanager_secret.app_secrets_key.arn
 }
 
 output "worker_service_name" {

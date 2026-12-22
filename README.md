@@ -348,37 +348,21 @@ AI reading is off until an administrator turns it on. Until then, split each sca
 
 ### Turn on AI reading
 
-You need an API key from Anthropic. Keep it private, like a password: anyone with it can run up
-charges on your account.
+Each company uses its **own** Anthropic API key, and Anthropic bills that company's account. Only a
+company administrator can add, see or remove it. Keep the key private, like a password: anyone with
+it can run up charges on the account.
 
 1. Sign in at **console.anthropic.com** (a Claude Console account, separate from claude.ai). Set up
-   billing, then open **API keys** and choose **Create key**. Copy the key.
-2. In PowerShell, in the app folder, open the settings file in Notepad:
-
-   ```powershell
-   notepad .env.local
-   ```
-
-   If Notepad asks to create a new file, choose **Yes**. Add this line, with your key after the `=`
-   and no spaces:
-
-   ```text
-   ANTHROPIC_API_KEY=paste-your-key-here
-   ```
-
-   Save and close Notepad. This file stays on this computer. It is not in backups, and only the scan
-   reader (the "worker") reads it.
-3. Restart the scan reader so it picks up the key:
-
-   ```powershell
-   docker compose up -d --force-recreate worker
-   ```
-
-4. In the app, open **Settings → Scanning**. Read **Before turning it on**: it explains what is sent
-   to Anthropic and how it is handled. If you agree, tick the approval, tick **Read new scans with
-   AI**, and set a **Monthly limit (US dollars)**. Choose **Save**.
-5. The box at the top of **Settings → Scanning** should now say that new scans will be read. If it
-   says the scan worker is not running, run `docker compose up -d` and wait a minute.
+   billing, then open **API keys** and choose **Create key**. Copy the key. It starts with `sk-ant-`.
+2. In the app, sign in as the company's administrator and open **Settings → Scanning**.
+3. Under **Anthropic API key**, paste the key and choose **Save key**. The app asks Anthropic whether
+   it accepts the key (this costs nothing), then stores it encrypted. After that the page shows only
+   its last 4 characters, for example `sk-ant-…AbCd`.
+4. Under **AI reading**, read **Before turning it on**: it explains what is sent to Anthropic and how
+   it is handled. If you agree, tick the approval, tick **Read new scans with AI**, and set a
+   **Monthly limit (US dollars)**. Choose **Save**.
+5. The box under **AI reading** should now say that new scans will be read. If it says the scan
+   worker is not running, run `docker compose up -d` and wait a minute.
 
 How the reading works:
 
@@ -395,8 +379,13 @@ How the reading works:
   people kept, and the estimated cost in US dollars. When the monthly limit is reached, new scans
   are split by hand until the next month.
 
-To turn AI reading off, untick **Read new scans with AI** in **Settings → Scanning**. To remove the
-key, delete its line from `.env.local`, save, and run `docker compose up -d --force-recreate worker`.
+To turn AI reading off, untick **Read new scans with AI** in **Settings → Scanning**. To change the
+key, paste the new one and choose **Replace key**. To remove it, choose **Remove key**: AI reading is
+turned off with it.
+
+The key is not in backups or in **Download company data**. If you restore a backup on another
+computer, **Settings → Scanning** says the key cannot be read there: paste it again and choose
+**Replace key**.
 
 ## Invoices
 
@@ -706,14 +695,16 @@ screen or in the download.
 
 ## Where the data is
 
-Docker keeps the data in two storage areas, called volumes, on this computer:
+Docker keeps the data in storage areas, called volumes, on this computer:
 
 - `haulage_pgdata` holds the database;
-- `haulage_files` holds attached photos and PDFs, scanned tickets, and company logos.
+- `haulage_files` holds attached photos and PDFs, scanned tickets, and company logos;
+- `haulage_secrets` holds the key that encrypts each company's Anthropic API key. It is not in
+  backups, on purpose.
 
-Both survive stopping, restarting and rebooting the computer.
+They survive stopping, restarting and rebooting the computer.
 
-> **Warning: deletes everything.** `docker compose down -v` deletes both volumes. That removes
+> **Warning: deletes everything.** `docker compose down -v` deletes all of them. That removes
 > **every company, including your real one**, and all attachments. There is no undo. Never run it
 > unless you have a backup and really mean to start from nothing.
 
@@ -731,7 +722,7 @@ docker compose up -d db
 npm run db:migrate
 npm run db:seed-demo
 npm run dev            # http://localhost:3000
-npm run worker         # scan reader, in a second window (needs ANTHROPIC_API_KEY in .env.local to read)
+npm run worker         # scan reader, in a second window (reads with each company's own API key)
 ```
 
 Checks:

@@ -24,13 +24,13 @@ infra/terraform/
 | Entry point             | ALB, HTTPS 443 (your ACM certificate), HTTP 80 → 301 to HTTPS | Same, ALB deletion protection on       |
 | Web app                 | ECS Fargate service, **1 task**, 0.5 vCPU / 1 GB        | **2 tasks**, 0.5 vCPU / 1 GB each             |
 | Migrations              | Separate one-off task definition (`npm run db:migrate`) | Same                                          |
-| Scan worker (v1.1)      | ECS Fargate service, **0 tasks** until the Anthropic key is set, then 1 task, 0.5 vCPU / 1 GB; no load balancer; reaches the Anthropic API over HTTPS through the NAT gateway | Same |
+| Scan worker (v1.1)      | ECS Fargate service, **0 tasks** until AI reading is approved, then 1 task, 0.5 vCPU / 1 GB; no load balancer; reaches the Anthropic API over HTTPS through the NAT gateway, with each company's own API key | Same |
 | Images                  | ECR repository, immutable tags, scan on push            | Same                                          |
 | Database                | RDS PostgreSQL 18, **db.t4g.micro**, single AZ, encrypted, private, deletion protection | **db.t4g.small Multi-AZ**, Performance Insights |
 | Files (evidence, PDFs)  | Private S3 bucket, versioned, SSE-S3, TLS-only, **no expiry rules** (tax records ≥ 6 years) | Same |
 | Sign-in                 | Cognito user pool + OIDC app client, admin-created users only | Same                                    |
-| Secrets                 | Secrets Manager: RDS-managed DB password, `BETTER_AUTH_SECRET`, Cognito client secret, Anthropic API key (worker only) | Same |
-| Access                  | Separate ECS execution role and task role (S3 evidence bucket + own secrets only); the worker has its own execution role, the only one that can read the Anthropic key | Same     |
+| Secrets                 | Secrets Manager: RDS-managed DB password, `BETTER_AUTH_SECRET`, Cognito client secret, `APP_SECRETS_KEY` (encrypts companies' API keys) | Same |
+| Access                  | Separate ECS execution role and task role (S3 evidence bucket + own secrets only); the worker has its own execution role, which reads only the database password and `APP_SECRETS_KEY` | Same     |
 | Alerts                  | CloudWatch alarms (ALB 5xx, unhealthy targets, RDS CPU / free storage / connections) → SNS | Same + Container Insights |
 | App check (v1.0)        | Hourly `npm run ops:check` task (EventBridge Scheduler); alarms when it stops, finds a problem, or financial exceptions stay open a day; AWS Backup job failures → SNS | Same |
 | Backups                 | RDS PITR 14 days; AWS Backup vault in ca-central-1: daily 14 d, monthly 90 d | daily 35 d, monthly 7 years |
@@ -38,7 +38,9 @@ infra/terraform/
 | CI deploy role          | Optional GitHub OIDC role (only if `github_repository` is set) | Same                                   |
 
 v1.1 adds the scan worker. It reads tickets with Claude through Anthropic's API instead of Textract, and uses
-a PostgreSQL table as its queue instead of SQS (see ASSUMPTIONS.md, "Scanning (v1.1)").
+a PostgreSQL table as its queue instead of SQS (see ASSUMPTIONS.md, "Scanning (v1.1)"). There is no Anthropic key
+in AWS: each company's administrator enters the company's own key in Settings → Scanning, and it is stored
+encrypted with `APP_SECRETS_KEY`.
 
 Monitoring, restore, rollback and the monthly cost assumptions are in [RUNBOOK.md](RUNBOOK.md).
 After a deploy, the Deploy workflow runs the app check; the Rollback workflow
@@ -71,12 +73,15 @@ Do staging first. Commands are for AWS CloudShell (bash, in the AWS console, in 
 4. **Variables.** Copy `terraform.tfvars.example` to `terraform.tfvars` and fill it in (no secrets go in it).
 5. **Plan and review.** `terraform plan -var web_desired_count=0 -out=tfplan`. A second person reviews the plan.
    Only then `terraform apply tfplan`. The web service is created with 0 tasks.
-6. **Set the auth secret once** (the value never enters Terraform state):
+6. **Set the auth secret and the app secrets key once** (the values never enter Terraform state). Web tasks
+   cannot start without both. Never change the app secrets key afterwards: companies' stored API keys would
+   become unreadable, and each administrator would have to enter theirs again.
    `aws secretsmanager put-secret-value --secret-id haulage-staging/better-auth-secret --secret-string "$(openssl rand -base64 48)"`
+   `aws secretsmanager put-secret-value --secret-id haulage-staging/app-secrets-key --secret-string "$(openssl rand -base64 32)"`
 7. **Point DNS** for the host name at the `alb_dns_name` output.
-   **Scan worker (v1.1), only once AI reading is approved:** set the Anthropic key without leaving it in the
-   shell history, then raise the worker to 1 task (`worker_desired_count = 1` in `terraform.tfvars`, plan, review, apply):
-   `read -rs KEY && aws secretsmanager put-secret-value --secret-id haulage-staging/anthropic-api-key --secret-string "$KEY" && unset KEY`
+   **Scan worker (v1.1), only once AI reading is approved:** raise the worker to 1 task (`worker_desired_count = 1`
+   in `terraform.tfvars`, plan, review, apply). Each company's administrator then enters the company's own
+   Anthropic API key in Settings → Scanning.
 8. **Push the image to ECR** (tag `bootstrap`, matching `image_tag`):
    `aws ecr get-login-password | docker login --username AWS --password-stdin <ecr_repository_url host>`, then
    `docker build -t <ecr_repository_url>:bootstrap .` and `docker push <ecr_repository_url>:bootstrap`.
@@ -124,8 +129,9 @@ Do staging first. Commands are for AWS CloudShell (bash, in the AWS console, in 
 | ECR, S3, SNS, Cognito      |     ~$2 |        ~$4 | Few GB of images and files; Cognito free tier (< 10,000 monthly users)     |
 | **Total (rough)**          | **~$116** | **~$246** | Scan worker at 0 tasks. Excludes Route 53 (~$0.50/zone), data transfer beyond free tier, Extended Support, taxes |
 
-Claude API usage for reading scans is billed by Anthropic, not AWS, and is not in this table. Settings → Scanning
-sets a monthly limit, and Reports → Scanning shows the estimated cost.
+Claude API usage for reading scans is billed by Anthropic to the account that owns each company's API key, not
+by AWS, and is not in this table. Settings → Scanning sets a monthly limit, and Reports → Scanning shows the
+estimated cost.
 
 Biggest staging lever: the NAT gateway and public IPv4 addresses (~40% of staging). Staging can be scaled to 0 tasks
 and the database stopped (up to 7 days at a time) when unused; the NAT gateway and ALB still bill.

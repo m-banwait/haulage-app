@@ -10,6 +10,7 @@
 #   Reset ONLY the demo company: docker compose run --rm reset-demo
 #
 # Data lives in the Docker volumes "haulage_pgdata" (database) and "haulage_files" (attachments).
+# "haulage_secrets" holds the key that encrypts companies' Anthropic API keys; it is not in backups.
 # They survive stops, restarts and reboots. `docker compose down -v` deletes them (all companies!).
 
 name: haulage
@@ -45,6 +46,8 @@ services:
       BETTER_AUTH_SECRET: local-docker-secret-not-for-production-7f3c9a
       BETTER_AUTH_URL: http://localhost:3000
       FILE_STORAGE_DIR: /data/files
+      # Holds the key that encrypts each company's Anthropic API key (created on first use).
+      SECRETS_DIR: /data/secrets
       MAX_UPLOAD_MB: "15"
       # Shows the demo sign-in on the sign-in page. Remove this line once you only use your real company.
       SHOW_DEMO_LOGIN: "true"
@@ -63,6 +66,7 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -80,18 +84,16 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # v1.1: reads uploaded ticket scans in the background. It is the only service that gets the
-  # ANTHROPIC_API_KEY, from the file .env.local next to this file (see README). Without that file
-  # it still runs and reads nothing; scans are then split into tickets by hand.
+  # v1.1: reads uploaded ticket scans in the background, each company's with that company's own
+  # Anthropic API key (entered by its administrator in Settings → Scanning). A company without a key
+  # has its scans split into tickets by hand.
   worker:
     image: haulage-app:local
     command: ["npm", "run", "worker"]
     environment: *app-env
-    env_file:
-      - path: .env.local
-        required: false
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -192,5 +194,8 @@ services:
 volumes:
   pgdata:
   files:
+  # The key that encrypts companies' API keys. Not in backups: after restoring on another computer,
+  # each administrator enters the company's API key again.
+  secrets:
   # Scratch space for the restore check (safe to delete).
   restorecheck:

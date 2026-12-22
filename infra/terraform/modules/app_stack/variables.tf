@@ -353,7 +353,7 @@ variable "worker_memory" {
 }
 
 variable "worker_desired_count" {
-  description = "Number of scan worker tasks. 0 until the anthropic-api-key secret has a value; then 1 is enough (jobs are claimed safely if there are more). With 0, scans are still split by hand."
+  description = "Number of scan worker tasks. 0 until AI reading is approved; then 1 is enough (jobs are claimed safely if there are more). Each company reads with its own API key, entered in Settings -> Scanning. With 0, scans are still split by hand."
   type        = number
   default     = 0
 }

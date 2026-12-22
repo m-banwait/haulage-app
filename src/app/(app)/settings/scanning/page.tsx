@@ -1,19 +1,32 @@
-import { saveScanSettingsAction } from "@/app/actions/scans";
+import { removeApiKeyAction, saveApiKeyAction, saveScanSettingsAction } from "@/app/actions/scans";
 import { formatUsd, readingState } from "@/domain/scans";
 import { formatDateTime } from "@/lib/dates";
-import { ActionForm, CheckboxField, SubmitButton, TextAreaField, TextField } from "@/components/forms";
+import {
+  ActionButton,
+  ActionForm,
+  CheckboxField,
+  SubmitButton,
+  TextAreaField,
+  TextField,
+} from "@/components/forms";
 import { Badge, Forbidden, Notice, PageHeader } from "@/components/ui";
 import { can } from "@/server/context";
 import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Scanning" };
 
-export default async function ScanningSettingsPage() {
+export default async function ScanningSettingsPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string>>;
+}) {
   const ctx = await requireCtx();
   if (!can(ctx, "company.configure")) return <Forbidden what="scanning settings" />;
+  const sp = await searchParams;
   const state = await readingState(ctx);
   const s = state.settings;
   const w = state.worker;
+  const k = state.apiKey;
 
   return (
     <>
@@ -24,6 +37,100 @@ export default async function ScanningSettingsPage() {
       />
       <div className="grid grid-main-side">
         <div className="stack">
+          <section className="card stack" aria-labelledby="key-h">
+            <h2 id="key-h">Anthropic API key</h2>
+            {sp.key === "removed" && !k.present ? (
+              <div role="status">
+                <Notice tone="ok">API key removed.{sp.ai === "off" ? " AI reading is now off." : ""}</Notice>
+              </div>
+            ) : null}
+            <p className="small">
+              This company&apos;s scans are read with this company&apos;s own key, and Anthropic bills the
+              account the key belongs to. Only administrators see this page.
+            </p>
+            {k.present ? (
+              <dl className="kv">
+                <div>
+                  <dt>Key</dt>
+                  <dd>
+                    <code>sk-ant-…{k.last4}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>Check</dt>
+                  <dd>
+                    {!k.readable ? (
+                      <Badge tone="err">Cannot be read on this computer</Badge>
+                    ) : k.check_status === "accepted" ? (
+                      <Badge tone="ok">✓ Accepted by Anthropic</Badge>
+                    ) : k.check_status === "refused" ? (
+                      <Badge tone="err">Refused by Anthropic</Badge>
+                    ) : (
+                      <Badge tone="warn">Not checked yet</Badge>
+                    )}
+                    {k.checked_at ? (
+                      <span className="small muted"> {formatDateTime(k.checked_at, ctx.timezone)}</span>
+                    ) : null}
+                  </dd>
+                </div>
+                {!k.readable ? (
+                  <div>
+                    <dt>Why</dt>
+                    <dd>
+                      It was saved on another computer (for example, before a backup was restored here). Enter
+                      the key again below.
+                    </dd>
+                  </div>
+                ) : k.check_note ? (
+                  <div>
+                    <dt>Note</dt>
+                    <dd>{k.check_note}</dd>
+                  </div>
+                ) : null}
+                <div>
+                  <dt>Added</dt>
+                  <dd>
+                    {formatDateTime(k.set_at, ctx.timezone)}
+                    {k.set_by_name ? `, by ${k.set_by_name}` : ""}
+                  </dd>
+                </div>
+              </dl>
+            ) : (
+              <p className="small">
+                <Badge tone="warn">No key yet</Badge> Add one before turning on AI reading.
+              </p>
+            )}
+            <ActionForm
+              action={saveApiKeyAction}
+              resetOnSuccess
+              className="stack-form"
+              aria-label="Save the API key"
+            >
+              <TextField
+                name="api_key"
+                type="password"
+                autoComplete="off"
+                label={k.present ? "New API key" : "API key"}
+                hint="Create one at console.anthropic.com, under API keys. It starts with sk-ant-. It is stored encrypted and never shown again: only its last 4 characters appear here."
+              />
+              <div>
+                <SubmitButton pendingLabel="Checking with Anthropic…">
+                  {k.present ? "Replace key" : "Save key"}
+                </SubmitButton>
+              </div>
+            </ActionForm>
+            {k.present ? (
+              <div>
+                <ActionButton
+                  action={removeApiKeyAction}
+                  variant="danger"
+                  confirm="Remove this company's API key? AI reading is turned off, and new scans are split by hand."
+                >
+                  Remove key
+                </ActionButton>
+              </div>
+            ) : null}
+          </section>
           <section className="card stack" aria-labelledby="ai-h">
             <h2 id="ai-h">AI reading</h2>
             <Notice tone={state.willRead && state.readerWorking ? "ok" : "plain"}>{state.message}</Notice>
@@ -73,7 +180,7 @@ export default async function ScanningSettingsPage() {
               <CheckboxField
                 name="ai_enabled"
                 label="Read new scans with AI"
-                hint="Off: scans are stored and you split them into tickets by hand."
+                hint="Needs the API key above. Off: scans are stored and you split them into tickets by hand."
                 defaultChecked={s.ai_enabled}
               />
               <TextField
@@ -144,8 +251,8 @@ export default async function ScanningSettingsPage() {
               <p className="small">The scan worker has never run on this computer.</p>
             )}
             <p className="small muted">
-              The API key is set on the computer that runs the app, in the file .env.local (see README). It is
-              never shown here.
+              The worker reads each company&apos;s scans with that company&apos;s own API key. It is the only
+              part of the app that decrypts the key.
             </p>
           </section>
           <section className="card stack" aria-labelledby="cost-h">

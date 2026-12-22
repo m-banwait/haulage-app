@@ -5,7 +5,12 @@ import { BLANK, FIELD_KEYS, parseReading, type FieldReading, type Reading } from
 import { canonicalTicket } from "@/domain/scanWorker";
 import { pageGroupId, pagesLabel } from "@/domain/scans";
 import { parsePageGroups } from "@/server/scanFiles";
-import { estimateCostMicroUsd, fixtureReading, isTestDatabase, readerFromEnv } from "@/server/scanReaders";
+import {
+  estimateCostMicroUsd,
+  fixtureReading,
+  isTestDatabase,
+  readerSourceFromEnv,
+} from "@/server/scanReaders";
 
 const clear = (text: string, value: string | null = text): FieldReading => ({
   text,
@@ -177,10 +182,22 @@ describe("the readers", () => {
     expect(isTestDatabase("postgres://u:p@localhost:54329/haulage_test")).toBe(true);
     expect(isTestDatabase("postgres://u:p@db:5432/haulage")).toBe(false);
     expect(
-      readerFromEnv({ SCAN_READER: "fake", DATABASE_URL: "postgres://u:p@db:5432/haulage" }).reader,
+      readerSourceFromEnv({ SCAN_READER: "fake", DATABASE_URL: "postgres://u:p@db:5432/haulage" }).source,
     ).toBeNull();
-    expect(readerFromEnv({ SCAN_READER: "anthropic" }).note).toMatch(/ANTHROPIC_API_KEY/);
-    expect(readerFromEnv({ SCAN_READER: "none" }).reader).toBeNull();
+    expect(
+      readerSourceFromEnv({ SCAN_READER: "fake", DATABASE_URL: "postgres://u:p@db:5432/haulage_test" }).source
+        ?.provider,
+    ).toBe("fake");
+    expect(readerSourceFromEnv({ SCAN_READER: "none" }).source).toBeNull();
+  });
+
+  it("reads with Claude by default, with the key of the company whose scan it is", () => {
+    const { source, note } = readerSourceFromEnv({});
+    expect(source?.provider).toBe("anthropic");
+    expect(source?.model).toBe("claude-opus-5-5");
+    expect(note).toMatch(/own API key/);
+    // No key is needed to start: each company brings its own.
+    expect(source?.make("sk-ant-api03-test-not-real").provider).toBe("anthropic");
   });
 
   it("the test reader keeps only tickets starting in the pages it was given", () => {

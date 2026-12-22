@@ -91,15 +91,11 @@ Going live does not depend on it. Scans can always be split and typed in by hand
 
 - [ ] Decide whether ticket images may be sent to Anthropic. Check Anthropic's commercial terms and
       your customer agreements, then tick the approval in **Settings → Scanning**.
-- [ ] Add the API key (README, "Turn on AI reading") and set a monthly limit.
+- [ ] A company administrator adds the company's own Anthropic API key in **Settings → Scanning**
+      (README, "Turn on AI reading") and sets a monthly limit. Each company pays for its own reading.
 - [ ] Try it on a few real tickets you are allowed to use: a clear one, faint handwriting, a sheet
       with two tickets, and one already typed in. Compare every draft with its image, then look at
       **Reports → Scanning** for how many suggestions were kept and what it cost.
 
-Automated so far, with made-up tickets and a test reader: 290 unit and database tests and 61
+Automated so far, with made-up tickets and a test reader: 303 unit and database tests and 62
 browser tests pass at v1.1.
-
-**Risk on this computer:** it restarts by itself about once an hour (its Windows evaluation licence
-has expired). The app and its data survive each restart, but anyone using it at that moment is
-interrupted, and Docker Desktop has to be started again. Fix this, or move the app to a computer or
-host that stays on, before you rely on it every day. Keep copying backups off this computer.

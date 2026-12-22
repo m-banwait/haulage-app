@@ -31,11 +31,20 @@ async function bothThemes(page: Page) {
 test("a multi-ticket PDF is read into one draft per ticket and checked side by side", async ({ page }) => {
   await signIn(page);
 
-  // Settings → Scanning: approve how images are handled, then turn reading on.
+  // Settings → Scanning: add the company's own API key (invented; never sent anywhere in tests),
+  // approve how images are handled, then turn reading on.
   await page.goto("/settings/scanning");
+  await expect(page.getByText("No key yet")).toBeVisible();
+  const keyField = page.getByLabel("API key", { exact: true });
+  await keyField.fill("sk-ant-api03-invented-e2e-key-not-real-0000");
+  await page.getByRole("button", { name: "Save key" }).click();
+  await expect(page.getByText(/API key saved \(ending 0000\)/)).toBeVisible();
+  await expect(page.getByText("sk-ant-…0000")).toBeVisible();
+  await expect(page.getByLabel("New API key")).toHaveValue("");
+  await expect(page.locator("body")).not.toContainText("invented-e2e-key");
   await page.getByLabel("I approve sending this company's ticket images to Anthropic to be read").check();
   await page.getByLabel(/Read new scans with AI/).check();
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Scanning settings saved.")).toBeVisible();
   await expect(page.getByText("✓ Approved")).toBeVisible();
 
@@ -121,4 +130,12 @@ test("the scanning pages have no serious accessibility issues in either theme", 
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     await bothThemes(page);
   }
+});
+
+test("only administrators can see or change the company's API key", async ({ page }) => {
+  await signIn(page, "clerk@demo.test");
+  await page.goto("/settings/scanning");
+  await expect(page.getByRole("heading", { name: "Anthropic API key" })).toHaveCount(0);
+  await expect(page.getByLabel(/API key/)).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText("sk-ant-");
 });

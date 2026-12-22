@@ -1,5 +1,6 @@
 "use server";
 
+import { removeApiKey, saveApiKey } from "@/domain/apiKeys";
 import {
   attachScanToWorkslip,
   closeScan,
@@ -18,6 +19,29 @@ export async function saveScanSettingsAction(fd: FormData): Promise<ActionResult
   return act(async (ctx) => {
     await updateScanSettings(ctx, formObject(fd));
     return { ok: true, message: "Scanning settings saved." };
+  });
+}
+
+export async function saveApiKeyAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    // Only the key field is passed on: nothing else from the form is needed.
+    const res = await saveApiKey(ctx, { api_key: fd.get("api_key") });
+    const checked =
+      res.check.status === "accepted"
+        ? `Anthropic accepted it.${res.check.note ? ` ${res.check.note}` : ""}`
+        : res.check.note;
+    return { ok: true, message: `API key saved (ending ${res.last4}). ${checked}` };
+  });
+}
+
+export async function removeApiKeyAction(): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const res = await removeApiKey(ctx);
+    return {
+      ok: true,
+      message: "API key removed.",
+      redirectTo: `/settings/scanning?key=removed${res.aiTurnedOff ? "&ai=off" : ""}`,
+    };
   });
 }
 

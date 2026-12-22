@@ -4,8 +4,9 @@ import { db, sql, withTx, type Db } from "@/lib/db";
 import { audit } from "@/server/audit";
 import { AppError } from "@/server/errors";
 import { pdfPages } from "@/server/scanFiles";
-import { ReaderError, type ReaderAnswer, type TicketReader } from "@/server/scanReaders";
+import { ReaderError, type ReaderAnswer, type ReaderSource, type TicketReader } from "@/server/scanReaders";
 import { readStoredFile } from "@/server/storage";
+import { markApiKeyRefused, readCompanyApiKey, type CompanyApiKey } from "./apiKeys";
 import { ctxFor } from "./ctx";
 import { combineReadings, offsetReading, type CombinedPages, type CombinedTicket } from "./scanCompare";
 import { loadDirectory, matchTicket } from "./scanMatching";
@@ -22,14 +23,18 @@ import {
 /**
  * v1.1 · The scan worker (S02). Jobs live in scan_job: claimed with SKIP LOCKED, retried with
  * backoff, and left "dead" (the dead-letter list) after the last attempt. Each scan is read twice
- * by independent readers; code compares the two readings and builds one draft per ticket. Only
- * this process holds the API key. Nothing here approves a ticket or touches money.
+ * by independent readers; code compares the two readings and builds one draft per ticket, using the
+ * API key of the company whose scan it is. Only this process decrypts those keys. Nothing here
+ * approves a ticket or touches money.
  */
 
 export interface WorkerOptions {
-  reader: TicketReader | null;
+  /** Makes a reader from a company's API key; null when this worker does not read. */
+  readers: ReaderSource | null;
   /** Shown on Settings → Scanning when reading cannot run. */
   note: string;
+  /** Finds a company's API key. Defaults to the encrypted key stored for the company. */
+  keyFor?: (companyId: string) => Promise<CompanyApiKey>;
   workerId?: string;
   pagesPerRead?: number;
   /** Seconds to wait before attempt 2, 3, … */
@@ -43,7 +48,8 @@ export function workerId(): string {
 
 function options(o: WorkerOptions) {
   return {
-    reader: o.reader,
+    readers: o.readers,
+    keyFor: o.keyFor ?? ((companyId: string) => readCompanyApiKey(companyId)),
     note: o.note,
     workerId: o.workerId ?? workerId(),
     pagesPerRead: Math.max(1, Math.min(20, o.pagesPerRead ?? Number(process.env.SCAN_PAGES_PER_READ ?? 8))),
@@ -61,8 +67,7 @@ export async function heartbeat(o: WorkerOptions, tx: Db = db()) {
   const opt = options(o);
   await tx.exec(sql`
     INSERT INTO scan_worker (id, reader, model, note, started_at, last_seen_at)
-    VALUES (${opt.workerId}, ${opt.reader ? (opt.reader.provider === "fake" ? "fake" : "anthropic") : "none"},
-            ${opt.reader?.model ?? null}, ${opt.note}, now(), now())
+    VALUES (${opt.workerId}, ${opt.readers?.provider ?? "none"}, ${opt.readers?.model ?? null}, ${opt.note}, now(), now())
     ON CONFLICT (id) DO UPDATE SET reader = EXCLUDED.reader, model = EXCLUDED.model, note = EXCLUDED.note,
       last_seen_at = now()`);
   // Forget workers that stopped long ago.
@@ -238,7 +243,7 @@ export async function processJob(o: WorkerOptions, job: ClaimedJob): Promise<Job
     );
     return "skipped";
   }
-  if (!opt.reader) {
+  if (!opt.readers) {
     // Not reachable from runOnce; put the job back without counting the attempt.
     await db().exec(sql`
       UPDATE scan_job SET status = 'queued', attempts = attempts - 1, locked_at = NULL, locked_by = NULL
@@ -247,6 +252,13 @@ export async function processJob(o: WorkerOptions, job: ClaimedJob): Promise<Job
       UPDATE scan_submission SET status = 'queued' WHERE id = ${job.submission_id} AND status = 'reading'`);
     return "skipped";
   }
+  // Each company's scans are read with that company's own API key.
+  const key = await opt.keyFor(job.company_id);
+  if (!key.ok) {
+    await finishWithoutReading(job, "cancelled", "manual", key.problem);
+    return "skipped";
+  }
+  const reader = opt.readers.make(key.apiKey);
 
   const work = await readStoredFile(sub.work_storage_key);
   const chunks: Array<{ first: number; last: number }> = [];
@@ -272,11 +284,10 @@ export async function processJob(o: WorkerOptions, job: ClaimedJob): Promise<Job
       firstPage: chunk.first,
       lastPage: chunk.last,
     };
-    const [a, b] = await Promise.all([
-      readOnce(opt.reader, job, call, "a"),
-      readOnce(opt.reader, job, call, "b"),
-    ]);
+    const [a, b] = await Promise.all([readOnce(reader, job, call, "a"), readOnce(reader, job, call, "b")]);
     const failures = [a, b].filter((x): x is { ok: false; error: ReaderError } => !x.ok);
+    const refused = failures.find((f) => f.error.kind === "auth");
+    if (refused) await markApiKeyRefused(job.company_id, key.version, refused.error.message);
     const retryable = failures.some((f) => f.error.retryable);
     const message = failures[0]?.error.message ?? "";
     if (failures.length === 2 || (failures.length === 1 && retryable && !lastAttempt)) {
@@ -449,7 +460,7 @@ async function createDrafts(
 /** Claims and processes due jobs until none are left; returns how many were handled. */
 export async function runOnce(o: WorkerOptions, limit = 50): Promise<number> {
   // A worker that cannot read leaves the queue alone; Settings → Scanning says why.
-  if (!o.reader) return 0;
+  if (!o.readers) return 0;
   let n = 0;
   while (n < limit) {
     const job = await claimNextJob(o);
@@ -466,7 +477,11 @@ export async function runWorker(
 ) {
   const log = o.log ?? ((m: string) => console.log(`[scan-worker] ${m}`));
   const poll = o.pollMs ?? Number(process.env.SCAN_POLL_MS ?? 3000);
-  log(o.reader ? `reading with ${o.reader.provider} (${o.reader.model})` : `not reading: ${o.note}`);
+  log(
+    o.readers
+      ? `reading with ${o.readers.provider} (${o.readers.model}), each company's own API key`
+      : `not reading: ${o.note}`,
+  );
   while (!o.signal?.aborted) {
     try {
       await heartbeat(o);

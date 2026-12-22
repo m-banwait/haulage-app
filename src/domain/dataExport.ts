@@ -13,7 +13,8 @@ import { zip, type ZipEntry } from "@/server/zip";
  * in the backup, not here; their fingerprints are in stored_file.csv.
  */
 
-const SKIP = /^(request_log|session|account|verification|auth_)/;
+// company_secret: encrypted API keys never leave the app, not even encrypted.
+const SKIP = /^(request_log|session|account|verification|auth_|company_secret)/;
 
 function cell(v: unknown): string | number | null {
   if (v === null || v === undefined) return null;

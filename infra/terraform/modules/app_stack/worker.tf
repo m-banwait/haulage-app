@@ -2,27 +2,23 @@
 #
 # - The queue is the scan_job table in PostgreSQL (no SQS): the worker claims
 #   jobs with SELECT ... FOR UPDATE SKIP LOCKED, so more than one task is safe.
-# - It is the only task that receives ANTHROPIC_API_KEY. The key is injected by
-#   its own execution role; the web service's roles cannot read it.
+# - Each company's scans are read with that company's own Anthropic API key,
+#   entered by its administrator in Settings -> Scanning and stored encrypted in
+#   the database. The worker decrypts it with APP_SECRETS_KEY (secrets.tf); it
+#   gets no other application secrets (no sign-in or Cognito secrets).
 # - It has no load balancer and listens on no port. It reaches the Anthropic
 #   API over HTTPS through the NAT gateway (security group rule tasks_https).
 # - Liveness: the worker writes a heartbeat row every poll; Settings -> Scanning
 #   and `npm run ops:check` report it as stopped when it is older than 2 minutes.
 
-# The key's secret container is created WITHOUT a value, so the key never enters
-# Terraform state. An operator sets it once after apply (see infra/README.md).
-# ECS cannot start a task whose secret has no value, so worker_desired_count
-# stays 0 until then. Scans are still stored and split by hand.
+# ECS cannot start a task whose secret has no value, so the app-secrets-key
+# secret needs its value (set once after the first apply, see infra/README.md)
+# before web or worker tasks start. worker_desired_count stays 0 until AI
+# reading is approved; scans are still stored and split by hand.
 #
 # Files: the worker reads uploaded scans and writes each ticket's PDF. Web and
 # worker tasks do not share a disk, so this needs the S3 file storage listed
 # under "Open items" in infra/README.md before AI reading is used in AWS.
-resource "aws_secretsmanager_secret" "anthropic" {
-  name                    = "${local.name}/anthropic-api-key"
-  description             = "ANTHROPIC_API_KEY for the ${var.environment} scan worker only. Value set manually (see infra/README.md)."
-  recovery_window_in_days = var.secret_recovery_window_days
-}
-
 resource "aws_cloudwatch_log_group" "worker" {
   name              = "/ecs/${local.name}/worker"
   retention_in_days = var.log_retention_days
@@ -45,7 +41,7 @@ data "aws_iam_policy_document" "worker_execution_secrets" {
     actions = ["secretsmanager:GetSecretValue"]
     resources = [
       aws_db_instance.this.master_user_secret[0].secret_arn,
-      aws_secretsmanager_secret.anthropic.arn,
+      aws_secretsmanager_secret.app_secrets_key.arn,
     ]
   }
 }
@@ -63,7 +59,7 @@ locals {
   ])
 
   worker_secrets = concat(local.db_secrets, [
-    { name = "ANTHROPIC_API_KEY", valueFrom = aws_secretsmanager_secret.anthropic.arn },
+    { name = "APP_SECRETS_KEY", valueFrom = aws_secretsmanager_secret.app_secrets_key.arn },
   ])
 }
 

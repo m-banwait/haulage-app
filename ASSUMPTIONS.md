@@ -436,10 +436,29 @@ These are pilot defaults from the workplan. All can be changed later.
   to the queue. This keeps one database to back up and restore, and works the same on this computer
   and in AWS.
 - The scan reader runs as its own process (`worker` in Docker Compose, its own ECS service in
-  AWS). It is the only part of the app that has the API key. The web app never sees it.
-- The API key goes in `.env.local` on this computer, and in Secrets Manager in AWS, set by hand
-  after the plan is applied, so it never enters Terraform state. Only the worker's own execution role
-  can read it.
+  AWS).
+
+### Each company's own API key (bring your own key)
+
+- **(your decision)** Each company's administrator enters the company's own Anthropic API key in
+  Settings → Scanning, and that company's scans are read, and billed, with it. There is no shared key
+  on the computer or in AWS. Only administrators (`company.configure`) can add, replace or remove it.
+- The key is encrypted (AES-256-GCM, bound to the company) before it is stored in the database. The
+  encryption key is outside the database: on this computer a key file in its own Docker volume
+  (`haulage_secrets`, created when the first API key is saved); in AWS `APP_SECRETS_KEY` in Secrets
+  Manager, set by hand once. So neither the database, its backups nor **Download company data** can
+  show a company's API key.
+- That encryption key is deliberately not in backups. Restored on the same computer, everything works
+  as before. Restored on another computer, Settings → Scanning says the key cannot be read there, new
+  scans are split by hand, and the administrator pastes the key again.
+- After it is saved, the key is never shown again, only its last 4 characters. The change history
+  records who added, replaced or removed it, with those 4 characters only. The web app uses the key
+  only once, to ask Anthropic whether it accepts it (looking up the model, which costs nothing); a key
+  Anthropic refuses is not saved. If Anthropic cannot be reached, the key is saved as "not checked".
+  Only the worker decrypts it, for the scan it is reading.
+- AI reading cannot be turned on without a key, and removing the key turns it off. If Anthropic
+  refuses the key while a scan is read, the scan is left to split by hand and Settings → Scanning
+  shows the key as refused until it is replaced.
 - Settings → Scanning and `npm run ops:check` report the worker as stopped when it has not checked
   in for 2 minutes. The check only counts this as a problem while some company has AI reading on.
 

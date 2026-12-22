@@ -141,7 +141,7 @@ export async function opsStatus(
     jobs_waiting_long: scan.waiting,
   };
   if (scan.ai_companies > 0 && !status.scanning.worker_running)
-    problems.push("AI reading of scans is on, but the scan worker is not running or has no API key.");
+    problems.push("AI reading of scans is on, but the scan worker is not running or cannot read.");
   if (scan.waiting > 0) problems.push(`${scan.waiting} scan(s) have waited more than 30 minutes to be read.`);
 
   const companies = await tx.many<{ id: string; name: string; timezone: string; live: boolean }>(sql`

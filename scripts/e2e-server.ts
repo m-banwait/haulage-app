@@ -23,6 +23,8 @@ async function main() {
 
   const filesDir = path.resolve(".data", "e2e-files");
   rmSync(filesDir, { recursive: true, force: true });
+  const secretsDir = path.resolve(".data", "e2e-secrets");
+  rmSync(secretsDir, { recursive: true, force: true });
   process.env.DATABASE_URL = url;
   process.env.FILE_STORAGE_DIR = filesDir;
   const { ensureDemo } = await import("../src/demo/seed");
@@ -36,6 +38,10 @@ async function main() {
     ...process.env,
     DATABASE_URL: url,
     FILE_STORAGE_DIR: filesDir,
+    SECRETS_DIR: secretsDir,
+    APP_SECRETS_KEY: "",
+    // Test keys are never sent to Anthropic.
+    SCAN_KEY_CHECK: "off",
     BETTER_AUTH_URL: "http://localhost:3100",
     // A test-only secret, so the browser tests do not depend on a .env.local file being present.
     BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "e2e-only-secret-not-for-real-use-4b1d9e",
