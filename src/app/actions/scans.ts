@@ -4,6 +4,7 @@ import { removeApiKey, saveApiKey } from "@/domain/apiKeys";
 import {
   attachScanToWorkslip,
   closeScan,
+  deleteScan,
   readScanAgain,
   reopenScan,
   splitScanByHand,
@@ -71,6 +72,17 @@ export async function closeScanAction(fd: FormData): Promise<ActionResult> {
   return act(async (ctx) => {
     await closeScan(ctx, idOf(fd), { reason: fd.get("reason"), revision: fd.get("revision") });
     return { ok: true, message: "Scan closed." };
+  });
+}
+
+export async function deleteScanAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const res = await deleteScan(ctx, idOf(fd), { revision: fd.get("revision") });
+    return {
+      ok: true,
+      message: `${res.number} deleted.`,
+      redirectTo: `/scans?view=all&deleted=${encodeURIComponent(res.number)}`,
+    };
   });
 }
 

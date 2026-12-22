@@ -332,8 +332,11 @@ Open **Scans** in the menu, then **Scan or upload tickets**.
 
 Choose **Upload**. Each ticket becomes its own **draft** workslip. Its pages are attached to it as a
 PDF you can open from the workslip. The whole original file is kept too: **Open the original** on
-the scan, or **Original file** beside the draft. The same file uploaded twice is caught and not read
-again.
+the scan, or **Original file** beside the draft.
+
+If you choose a file that was uploaded before (the very same file), the upload stops and asks first.
+It names the earlier scan, with a link to open it. Choose **Upload anyway** to store and read it
+again, or **Don't upload** to leave it out. Nothing is stored until you choose.
 
 ### Without AI reading (how it starts)
 
@@ -386,6 +389,18 @@ turned off with it.
 The key is not in backups or in **Download company data**. If you restore a backup on another
 computer, **Settings → Scanning** says the key cannot be read there: paste it again and choose
 **Replace key**.
+
+### Delete a scan
+
+1. Open the scan from **Scans**.
+2. Under **Delete this scan**, choose **Delete scan**, then **OK** to confirm.
+
+The scan and its file are removed for good. What it cost to read stays in the month's total, and the
+change history records who deleted it.
+
+A scan can't be deleted once a workslip was made from it or has its pages attached: those pages are
+the workslip's evidence. The page says which workslips. Choose **Close** under **More** instead. A
+scan that is being read can be deleted once the reading finishes.
 
 ## Invoices
 

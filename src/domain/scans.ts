@@ -4,10 +4,16 @@ import { todayIn } from "@/lib/dates";
 import { db, sql, withTx, type Db } from "@/lib/db";
 import { audit } from "@/server/audit";
 import { requirePermission, type Ctx } from "@/server/context";
-import { conflict, notFound, validation } from "@/server/errors";
+import { AppError, conflict, notFound, validation } from "@/server/errors";
 import { onceForRequest } from "@/server/idempotency";
 import { parsePageGroups, pdfPages, prepareScan } from "@/server/scanFiles";
-import { prepareGenerated, readStoredFile, writeStoredFile, type PreparedFile } from "@/server/storage";
+import {
+  deleteStoredFileQuietly,
+  prepareGenerated,
+  readStoredFile,
+  writeStoredFile,
+  type PreparedFile,
+} from "@/server/storage";
 import { checkbox, optInt, optText, parseInput, revisionField } from "@/server/validation";
 import { apiKeyProblem, getApiKeyState } from "./apiKeys";
 import { isUuid } from "./common";
@@ -243,7 +249,19 @@ const submitSchema = z.object({
   ),
   capture: z.preprocess((v) => (v === "camera" ? "camera" : "upload"), z.enum(["upload", "camera"])),
   note: optText(300),
+  // Set after the person confirmed they want an identical file uploaded and read again.
+  allow_duplicate: checkbox,
 });
+
+/** An identical file is already in the app: the person is asked before it is uploaded again. */
+export interface DuplicateFile {
+  scan: { id: string; number: string } | null;
+  workslips: string[];
+}
+
+export function duplicateOf(err: unknown): DuplicateFile | null {
+  return err instanceof AppError && err.details?.duplicate ? (err.details.duplicate as DuplicateFile) : null;
+}
 
 export interface SubmittedScan {
   id: string;
@@ -257,7 +275,14 @@ export interface SubmittedScan {
  */
 export async function submitScan(
   ctx: Ctx,
-  input: { name: string; bytes: Buffer; rotation?: unknown; capture?: unknown; note?: unknown },
+  input: {
+    name: string;
+    bytes: Buffer;
+    rotation?: unknown;
+    capture?: unknown;
+    note?: unknown;
+    allow_duplicate?: unknown;
+  },
   opts: { requestKey?: string | null } = {},
 ): Promise<SubmittedScan> {
   requirePermission(ctx, "workslip.enter");
@@ -275,6 +300,7 @@ export async function submitScan(
           rotation: data.rotation,
           capture: data.capture,
           note: data.note,
+          allow_duplicate: data.allow_duplicate,
         },
         actor: ctx.userId,
       },
@@ -295,10 +321,24 @@ export async function submitScan(
         const keyProblem = settings.ai_enabled ? apiKeyProblem(await getApiKeyState(ctx, tx)) : null;
         const overBudget =
           settings.monthly_budget_cents !== null && month >= settings.monthly_budget_cents * 10_000;
+        if ((earlier || onTickets.length > 0) && !data.allow_duplicate) {
+          // Nothing is stored: the person is asked first, and can upload it again on purpose.
+          const where = [
+            earlier ? `was uploaded before as ${earlier.number}` : null,
+            onTickets.length ? `is attached to ${onTickets.map((t) => t.number).join(", ")}` : null,
+          ]
+            .filter(Boolean)
+            .join(" and ");
+          throw new AppError("conflict", `This exact file ${where}. Upload it again anyway?`, undefined, {
+            duplicate: {
+              scan: earlier ? { id: earlier.id, number: earlier.number } : null,
+              workslips: onTickets.map((t) => t.number),
+            } satisfies DuplicateFile,
+          });
+        }
         let status: ScanStatus;
         let error: string | null = null;
-        if (earlier || onTickets.length > 0) status = "duplicate_file";
-        else if (!settings.ai_enabled) status = "manual";
+        if (!settings.ai_enabled) status = "manual";
         else if (overBudget) {
           status = "manual";
           error = "This month's reading budget is used up, so this scan was not read. Split it by hand.";
@@ -336,6 +376,7 @@ export async function submitScan(
             pages: prepared.pageCount,
             status,
             same_file_as: earlier?.number ?? null,
+            uploaded_again: Boolean(earlier || onTickets.length),
           },
         });
         return { id: row.id, number, status };
@@ -867,6 +908,106 @@ export async function reopenScan(ctx: Ctx, id: string, input: { revision: unknow
       details: { number: sub.number },
     });
   });
+}
+
+// ---------------------------------------------------------------------------
+// Deleting a scan
+// ---------------------------------------------------------------------------
+
+/**
+ * Workslips that depend on a scan: drafts made from it, and workslips its files are attached to.
+ * Their pages are the evidence for those tickets, so while there are any the scan is kept.
+ */
+export async function scanDeleteBlockers(ctx: Pick<Ctx, "companyId">, id: string, tx: Db = db()) {
+  const rows = await tx.many<{ number: string }>(sql`
+    WITH files AS (
+      SELECT s.file_id AS id FROM scan_submission s WHERE s.id = ${id} AND s.company_id = ${ctx.companyId}
+      UNION SELECT s.work_file_id FROM scan_submission s WHERE s.id = ${id} AND s.company_id = ${ctx.companyId}
+      UNION SELECT t.file_id FROM scan_ticket t WHERE t.submission_id = ${id} AND t.file_id IS NOT NULL
+    )
+    SELECT DISTINCT w.number FROM workslip w
+    WHERE w.company_id = ${ctx.companyId} AND (
+      w.id IN (SELECT t.workslip_id FROM scan_ticket t WHERE t.submission_id = ${id})
+      OR w.scan_ticket_id IN (SELECT t.id FROM scan_ticket t WHERE t.submission_id = ${id})
+      OR w.id IN (SELECT a.workslip_id FROM workslip_attachment a WHERE a.file_id IN (SELECT id FROM files))
+    )
+    ORDER BY w.number`);
+  return rows.map((r) => r.number);
+}
+
+/**
+ * Deletes a scan nobody's work depends on: its files and drafts-to-be are removed for good. Its
+ * readings stay, without what was read, so the month's cost and limit still count them.
+ */
+export async function deleteScan(ctx: Ctx, id: string, input: { revision: unknown }) {
+  requirePermission(ctx, "workslip.enter");
+  const expected = parseInput(z.object({ revision: revisionField }), input).revision;
+  if (!isUuid(id)) throw notFound("Scan");
+  const removed = await withTx(async (tx) => {
+    // Same order as the worker (job, then scan), so the two never wait on each other.
+    await tx.exec(
+      sql`SELECT id FROM scan_job WHERE submission_id = ${id} AND company_id = ${ctx.companyId} FOR UPDATE`,
+    );
+    const sub = await lockSubmission(tx, ctx, id);
+    if (sub.revision !== expected)
+      throw conflict(`${sub.number} changed after you opened it. Reload to see the latest.`);
+    if (sub.status === "reading")
+      throw validation("This scan is being read right now. Wait for the reading to finish, then delete it.");
+    const blockers = await scanDeleteBlockers(ctx, sub.id, tx);
+    if (blockers.length)
+      throw validation(
+        `${blockers.join(", ")} ${blockers.length === 1 ? "was" : "were"} made from this scan or ${blockers.length === 1 ? "has" : "have"} its pages attached, so the scan is kept as their evidence. Close it instead.`,
+      );
+    const info = await tx.one<{
+      original_name: string;
+      sha256: string;
+      page_count: number;
+      status: string;
+    }>(sql`
+      SELECT f.original_name, f.sha256, s.page_count, s.status FROM scan_submission s
+      JOIN stored_file f ON f.id = s.file_id WHERE s.id = ${sub.id}`);
+    const fileIds = (
+      await tx.many<{ id: string }>(sql`
+        SELECT file_id AS id FROM scan_submission WHERE id = ${sub.id}
+        UNION SELECT work_file_id FROM scan_submission WHERE id = ${sub.id}
+        UNION SELECT file_id FROM scan_ticket WHERE submission_id = ${sub.id} AND file_id IS NOT NULL`)
+    ).map((r) => r.id);
+    // Later copies of the same file no longer point here; one that was only held back as a copy
+    // can now be split or read like any other scan.
+    await tx.exec(sql`
+      UPDATE scan_submission SET same_file_as = NULL,
+        status = CASE WHEN status = 'duplicate_file' AND cardinality(same_file_workslips) = 0 THEN 'manual' ELSE status END,
+        revision = revision + 1, updated_at = now()
+      WHERE company_id = ${ctx.companyId} AND same_file_as = ${sub.id}`);
+    // What the readers read goes with the scan; their tokens and cost stay for the totals.
+    await tx.exec(sql`UPDATE scan_reading SET output = NULL WHERE submission_id = ${sub.id}`);
+    await tx.exec(sql`DELETE FROM scan_submission WHERE id = ${sub.id}`);
+    const gone = await tx.many<{ storage_key: string }>(sql`
+      DELETE FROM stored_file f WHERE f.company_id = ${ctx.companyId} AND f.id = ANY(${fileIds}::uuid[])
+        AND NOT EXISTS (SELECT 1 FROM workslip_attachment a WHERE a.file_id = f.id)
+        AND NOT EXISTS (SELECT 1 FROM scan_submission s WHERE s.file_id = f.id OR s.work_file_id = f.id)
+        AND NOT EXISTS (SELECT 1 FROM scan_ticket t WHERE t.file_id = f.id)
+      RETURNING f.storage_key`);
+    await audit(tx, {
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      operation: "scan.deleted",
+      entityType: "scan_submission",
+      entityId: sub.id,
+      details: {
+        number: sub.number,
+        file: info.original_name,
+        sha256: info.sha256,
+        pages: info.page_count,
+        status: info.status,
+        files_removed: gone.length,
+      },
+    });
+    return { number: sub.number, keys: gone.map((g) => g.storage_key) };
+  });
+  // Only after the database change is saved; a file left behind is harmless.
+  for (const key of removed.keys) await deleteStoredFileQuietly(key);
+  return { number: removed.number };
 }
 
 /**

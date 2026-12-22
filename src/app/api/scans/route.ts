@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { SCAN_STATUS_LABEL, submitScan } from "@/domain/scans";
+import { duplicateOf, SCAN_STATUS_LABEL, submitScan } from "@/domain/scans";
 import { failure, fileOf, requestKeyOf } from "@/server/action";
 import { routeCtx } from "@/server/documentRoutes";
 import { scanMaxBytes } from "@/server/scanFiles";
@@ -57,11 +57,19 @@ export async function POST(req: Request) {
         rotation: fd.get("rotation"),
         capture: fd.get("capture"),
         note: fd.get("note"),
+        allow_duplicate: fd.get("allow_duplicate"),
       },
       { requestKey: requestKeyOf(fd) },
     );
     return NextResponse.json({ ok: true, ...res, label: SCAN_STATUS_LABEL[res.status] });
   } catch (err) {
+    // An identical file is already in the app: nothing was stored, and the page asks first.
+    const duplicate = duplicateOf(err);
+    if (duplicate)
+      return NextResponse.json(
+        { ok: false, code: "duplicate_file", message: (err as Error).message, duplicate },
+        { status: 409 },
+      );
     const r = failure(err);
     return NextResponse.json(r, { status: r.ok ? 200 : r.code === "error" ? 500 : 409 });
   }

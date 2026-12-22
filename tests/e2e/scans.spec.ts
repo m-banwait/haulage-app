@@ -106,6 +106,58 @@ test("a multi-ticket PDF is read into one draft per ticket and checked side by s
   await bothThemes(page);
 });
 
+test("the same file asks before it is uploaded again, and a scan nothing depends on can be deleted", async ({
+  page,
+}) => {
+  await signIn(page);
+  // Invented test data; the reader finds no tickets on it, so no drafts depend on it.
+  const pdf = await ticketPdf([["Invented page E2E-DUP-1"]], { both: { tickets: [] } });
+  const choose = async () => {
+    await page.goto("/scans/new");
+    await page.getByLabel("Choose scanned ticket files").setInputFiles({
+      name: "e2e-same.pdf",
+      mimeType: "application/pdf",
+      buffer: pdf,
+    });
+    await page.getByRole("button", { name: "Upload 1" }).click();
+  };
+  await choose();
+  const firstLink = page.getByRole("link", { name: /^SC-\d+$/ });
+  await expect(firstLink).toBeVisible({ timeout: 30_000 });
+  const first = (await firstLink.textContent())!.trim();
+
+  // The same file again: nothing is stored until the person says so.
+  await choose();
+  const ask = page.getByRole("group", { name: "e2e-same.pdf was uploaded before" });
+  await expect(ask).toContainText(`uploaded before as ${first}`);
+  await expect(ask.getByRole("link", { name: `Open ${first}` })).toBeVisible();
+  await ask.getByRole("button", { name: "Upload anyway" }).click();
+  const secondLink = page.getByRole("link", { name: /^SC-\d+$/ });
+  await expect(secondLink).toBeVisible({ timeout: 30_000 });
+  const second = (await secondLink.textContent())!.trim();
+  expect(second).not.toBe(first);
+
+  // Open the copy, wait for any reading to finish, then delete it.
+  await secondLink.click();
+  await expect(page.getByRole("heading", { level: 1, name: new RegExp(second) })).toBeVisible();
+  await expect(page.getByText("Uploaded again on purpose")).toBeVisible();
+  await expect
+    .poll(
+      async () => {
+        await page.reload();
+        return page.getByText(/^(Waiting to be read|Being read now)$/).count();
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(0);
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Delete scan" }).click();
+  await expect(page).toHaveURL(/\/scans\?view=all&deleted=/);
+  await expect(page.getByText(`${second} deleted.`)).toBeVisible();
+  await expect(page.getByRole("link", { name: second, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: first, exact: true })).toBeVisible();
+});
+
 test("the Overview leads with money for people who see it", async ({ page }) => {
   await signIn(page);
   await expect(page.getByRole("link", { name: /^Invoiced in / })).toBeVisible();

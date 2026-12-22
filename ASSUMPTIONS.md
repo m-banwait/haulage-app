@@ -477,11 +477,28 @@ These are pilot defaults from the workplan. All can be changed later.
 
 ### Duplicates
 
-- The same file (by SHA-256 fingerprint) uploaded again, or a file already attached to a workslip,
-  is caught before reading and not read again.
+- **(your decision)** The same file (by SHA-256 fingerprint) uploaded again, or a file already
+  attached to a workslip, is caught before anything is stored. The upload asks first and names the
+  earlier scan and workslips. **Upload anyway** stores and reads it like any new scan, marked as
+  uploaded again on purpose (in the change history too). **Don't upload** stores nothing. Scans held
+  back as copies before this change keep their notice and can be read, split by hand or deleted.
 - A scanned ticket whose number matches a workslip already in the app is flagged, and its pages can
   be attached to that workslip instead. Tickets on the same sheet are never flagged as duplicates of
   each other.
+
+### Deleting scans
+
+- **(your decision)** People who enter workslips can delete a scan, after a confirmation. The scan,
+  its original and converted files and its ticket pages are removed for good.
+- A scan is kept while any workslip was made from it or has its pages attached, because those pages
+  are the workslip's tax evidence, which section 5 of the workplan says to keep (generally six
+  years). Such a scan can be closed instead. Workslips themselves are never deleted.
+- A scan being read cannot be deleted until the reading finishes.
+- The readings of a deleted scan stay, without what was read, so the month's estimated cost and its
+  limit still count them. The change history records the deletion with the file's name,
+  fingerprint and page count.
+- A later copy of the same file no longer points to the deleted scan. Uploading the file once more
+  still asks first if a copy is left.
 
 ### Overview and compact tables
 

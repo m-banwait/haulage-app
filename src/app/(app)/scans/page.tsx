@@ -42,6 +42,11 @@ export default async function ScansPage({ searchParams }: { searchParams: Search
           </Link>
         }
       />
+      {params.deleted && /^[A-Z]+-\d+$/.test(params.deleted) ? (
+        <div role="status">
+          <Notice tone="ok">{params.deleted} deleted.</Notice>
+        </div>
+      ) : null}
       <Notice tone={state.willRead && state.readerWorking ? "info" : "plain"}>
         {state.message}
         {can(ctx, "company.configure") ? (
@@ -57,7 +62,7 @@ export default async function ScansPage({ searchParams }: { searchParams: Search
           key: v.key,
           label: v.label,
           count: counts[v.key],
-          href: withParams("/scans", params, { view: v.key === "to_check" ? null : v.key }),
+          href: withParams("/scans", params, { view: v.key === "to_check" ? null : v.key, deleted: null }),
         }))}
       />
       <section className="card flush" aria-label="Scans">

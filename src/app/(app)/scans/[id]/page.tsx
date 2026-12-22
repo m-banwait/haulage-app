@@ -1,7 +1,13 @@
 import { ExternalLink, Pencil } from "lucide-react";
 import Link from "next/link";
-import { closeScanAction, readScanAgainAction, reopenScanAction, splitScanAction } from "@/app/actions/scans";
-import { formatUsd, getScan, readingState } from "@/domain/scans";
+import {
+  closeScanAction,
+  deleteScanAction,
+  readScanAgainAction,
+  reopenScanAction,
+  splitScanAction,
+} from "@/app/actions/scans";
+import { formatUsd, getScan, readingState, scanDeleteBlockers } from "@/domain/scans";
 import { STATUS_LABEL } from "@/domain/workslips";
 import { formatDateTime } from "@/lib/dates";
 import { ActionButton, ActionForm, SubmitButton, TextField } from "@/components/forms";
@@ -25,6 +31,7 @@ export default async function ScanPage({
   const { id } = await params;
   const sp = await readParams(searchParams);
   const [s, state] = await Promise.all([loadOr404(getScan(ctx, id)), readingState(ctx)]);
+  const blockers = await scanDeleteBlockers(ctx, s.id);
   const drafts = s.tickets.filter((t) => t.status === "draft_created");
   const open = drafts.filter(
     (t) => t.workslip_status === "draft" || t.workslip_status === "needs_correction",
@@ -88,7 +95,17 @@ export default async function ScanPage({
           {s.same_file_workslips.length ? (
             <>Already attached to {s.same_file_workslips.join(", ")}. </>
           ) : null}
-          It was not read again. Close it, or split it by hand if it really holds new tickets.
+          It was not read. Read it anyway under More, split it by hand, or delete it.
+        </Notice>
+      ) : s.same_file_as || s.same_file_workslips.length ? (
+        <Notice tone="plain" title="Uploaded again on purpose">
+          {s.same_file_as ? (
+            <>
+              Same file as <Link href={`/scans/${s.same_file_as}`}>{s.same_file_number}</Link>.{" "}
+            </>
+          ) : null}
+          {s.same_file_workslips.length ? <>Also attached to {s.same_file_workslips.join(", ")}. </> : null}
+          Drafts for tickets that already have workslips are flagged as possible duplicates.
         </Notice>
       ) : null}
       {s.reading_note ? <Notice tone="plain">{s.reading_note}</Notice> : null}
@@ -274,6 +291,39 @@ export default async function ScanPage({
               </ActionButton>
             </div>
           )}
+
+          <section className="card" aria-labelledby="delete-h">
+            <h2 id="delete-h">Delete this scan</h2>
+            {blockers.length ? (
+              <p className="small">
+                It can&apos;t be deleted: {blockers.join(", ")} {blockers.length === 1 ? "was" : "were"} made
+                from it or {blockers.length === 1 ? "has" : "have"} its pages attached, so its pages are{" "}
+                {blockers.length === 1 ? "that workslip's" : "their"} evidence. Close it instead.
+              </p>
+            ) : s.status === "reading" ? (
+              <p className="small">
+                It is being read right now. It can be deleted once the reading finishes.
+              </p>
+            ) : (
+              <>
+                <p className="small">
+                  Removes the scan and its file for good. What it cost to read stays in this month&apos;s
+                  total.
+                </p>
+                <div>
+                  <ActionButton
+                    action={deleteScanAction}
+                    hidden={{ id: s.id, revision: s.revision }}
+                    variant="danger"
+                    confirm={`Delete ${s.number} and its file for good? This cannot be undone.`}
+                    pendingLabel="Deleting…"
+                  >
+                    Delete scan
+                  </ActionButton>
+                </div>
+              </>
+            )}
+          </section>
 
           {s.readings.length ? (
             <details className="panel">

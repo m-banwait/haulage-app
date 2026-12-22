@@ -1,14 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { ctxFor } from "@/domain/ctx";
 import { getApiKeyState, readCompanyApiKey, removeApiKey, saveApiKey } from "@/domain/apiKeys";
-import { heartbeat, runOnce, type WorkerOptions } from "@/domain/scanWorker";
+import { claimNextJob, heartbeat, runOnce, type WorkerOptions } from "@/domain/scanWorker";
 import {
   attachScanToWorkslip,
+  deleteScan,
+  duplicateOf,
   getScan,
   getScanSettings,
   listScans,
+  monthCost,
   readingState,
   readScanAgain,
+  scanDeleteBlockers,
   scanMetrics,
   scanOrigin,
   splitScanByHand,
@@ -230,13 +234,29 @@ describe("scanned PDFs become one draft per ticket (S01–S03)", async () => {
     expect((await getScan(ctx, sub.id)).reading_note).toMatch(/already had drafts/);
   });
 
-  it("the same file uploaded twice is caught and not read again", async () => {
+  it("the same file uploaded twice is stored only after the person confirms, then read again", async () => {
     const bytes = await ticketPdf([["Invented duplicate file"]], { both: { tickets: [{ pages: [1] }] } });
     const first = await submitScan(ctx, { name: "same.pdf", bytes });
-    const second = await submitScan(ctx, { name: "same-again.pdf", bytes });
     expect(first.status).toBe("queued");
-    expect(second.status).toBe("duplicate_file");
-    expect((await getScan(ctx, second.id)).same_file_as).toBe(first.id);
+    const count = async () =>
+      (
+        await db().one<{ n: number }>(
+          sql`SELECT count(*)::int AS n FROM scan_submission WHERE company_id = ${ctx.companyId}`,
+        )
+      ).n;
+    const before = await count();
+    const asked = await submitScan(ctx, { name: "same-again.pdf", bytes }).then(
+      () => null,
+      (err: unknown) => err,
+    );
+    expect(duplicateOf(asked)).toEqual({ scan: { id: first.id, number: first.number }, workslips: [] });
+    expect((asked as Error).message).toMatch(new RegExp(`uploaded before as ${first.number}`));
+    expect(await count()).toBe(before);
+
+    const again = await submitScan(ctx, { name: "same-again.pdf", bytes, allow_duplicate: "1" });
+    expect(again.status).toBe("queued");
+    expect((await getScan(ctx, again.id)).same_file_as).toBe(first.id);
+    expect(await count()).toBe(before + 1);
   });
 
   it("an upload retried with the same request key is stored once", async () => {
@@ -338,6 +358,88 @@ describe("when reading fails or is off, the office still finishes the work", asy
       submitScan(finance, { name: "x.pdf", bytes: await ticketPdf([["x"]], null) }),
     ).rejects.toThrow();
     await expect(listScans(finance)).rejects.toThrow();
+  });
+});
+
+describe("deleting scans", async () => {
+  const admin = await newUser("DeleteAdmin");
+  const { ctx, companyId } = await newCompany(admin);
+  await aiOn(ctx);
+
+  it("deletes a scan nothing depends on, with its files; its reading cost stays in the month", async () => {
+    const sub = await upload(ctx, { both: { tickets: [] } });
+    await runOnce(worker);
+    expect((await getScan(ctx, sub.id)).status).toBe("manual");
+    const costBefore = await monthCost(ctx);
+    expect(costBefore).toBeGreaterThan(0);
+    const files = await db().many<{ id: string; storage_key: string }>(sql`
+      SELECT f.id, f.storage_key FROM stored_file f JOIN scan_submission s ON f.id IN (s.file_id, s.work_file_id)
+      WHERE s.id = ${sub.id}`);
+    expect(files.length).toBeGreaterThan(0);
+
+    const s = await getScan(ctx, sub.id);
+    expect(await deleteScan(ctx, sub.id, { revision: s.revision })).toEqual({ number: sub.number });
+    await expect(getScan(ctx, sub.id)).rejects.toThrow(/not found/);
+    const left = await db().one<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM stored_file WHERE id = ANY(${files.map((f) => f.id)}::uuid[])`,
+    );
+    expect(left.n).toBe(0);
+    for (const f of files) await expect(readStoredFile(f.storage_key)).rejects.toThrow();
+    // The readings stay for the totals, without what they read.
+    const readings = await db().many<{ submission_id: string | null; output: unknown }>(sql`
+      SELECT submission_id, output FROM scan_reading WHERE company_id = ${companyId}`);
+    expect(readings.length).toBeGreaterThan(0);
+    expect(readings.every((r) => r.submission_id === null && r.output === null)).toBe(true);
+    expect(await monthCost(ctx)).toBe(costBefore);
+    const history = await db().one<{ details: { number: string; file: string } }>(sql`
+      SELECT details FROM audit_event WHERE company_id = ${companyId} AND operation = 'scan.deleted'`);
+    expect(history.details).toMatchObject({ number: sub.number, file: "scan.pdf" });
+  });
+
+  it("keeps a scan that workslips were made from", async () => {
+    const sub = await upload(ctx, { both: { tickets: [{ pages: [1], fields: fields("DEL-1") }] } });
+    await runOnce(worker);
+    const [d] = await drafts(ctx, sub.id);
+    expect(await scanDeleteBlockers(ctx, sub.id)).toEqual([d!.ws.number]);
+    const s = await getScan(ctx, sub.id);
+    await expect(deleteScan(ctx, sub.id, { revision: s.revision })).rejects.toThrow(
+      new RegExp(`${d!.ws.number} was made from this scan`),
+    );
+  });
+
+  it("waits while the scan is being read, and checks it was not changed meanwhile", async () => {
+    const sub = await upload(ctx, { both: { tickets: [] } });
+    const s = await getScan(ctx, sub.id);
+    await expect(deleteScan(ctx, sub.id, { revision: s.revision + 1 })).rejects.toThrow(/changed after/);
+    const job = await claimNextJob(worker);
+    expect(job?.submission_id).toBe(sub.id);
+    const reading = await getScan(ctx, sub.id);
+    await expect(deleteScan(ctx, sub.id, { revision: reading.revision })).rejects.toThrow(/being read/);
+  });
+
+  it("deleting the first copy of a file leaves a later copy on its own", async () => {
+    const bytes = await ticketPdf([["Invented copied file"]], { both: { tickets: [] } });
+    const first = await submitScan(ctx, { name: "copy.pdf", bytes });
+    const second = await submitScan(ctx, { name: "copy.pdf", bytes, allow_duplicate: "on" });
+    await runOnce(worker);
+    await deleteScan(ctx, first.id, { revision: (await getScan(ctx, first.id)).revision });
+    const later = await getScan(ctx, second.id);
+    expect(later.same_file_as).toBeNull();
+    // Uploading the file once more still asks, and names the copy that is left.
+    const again = await submitScan(ctx, { name: "copy.pdf", bytes }).then(
+      () => null,
+      (err: unknown) => duplicateOf(err),
+    );
+    expect(again?.scan?.number).toBe(second.number);
+  });
+
+  it("only people who enter workslips can delete scans", async () => {
+    const sub = await upload(ctx, { both: { tickets: [] } }, 3);
+    const finance = await join(companyId, await newUser("FinanceDelete"), ["finance"]);
+    const s = await getScan(ctx, sub.id);
+    await expect(deleteScan(finance, sub.id, { revision: s.revision })).rejects.toMatchObject({
+      code: "forbidden",
+    });
   });
 });
 

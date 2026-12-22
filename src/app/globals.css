@@ -2349,6 +2349,18 @@ pre.command {
   width: 100%;
   max-width: 320px;
 }
+/* An identical file: asked before it is uploaded again. */
+.scan-confirm {
+  margin-top: 6px;
+  padding: 10px 12px;
+}
+.scan-confirm > div {
+  display: grid;
+  gap: 6px;
+}
+.scan-confirm .meta {
+  color: inherit;
+}
 .scan-item-actions {
   display: flex;
   gap: 4px;

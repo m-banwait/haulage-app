@@ -14,9 +14,11 @@ interface Item {
   rotation: Rotation;
   /** Request key: a retried upload of the same item is stored once. */
   requestKey: string;
-  state: "ready" | "uploading" | "sent" | "error";
+  /** confirm: an identical file is already in the app; nothing is stored until the person says so. */
+  state: "ready" | "uploading" | "sent" | "error" | "confirm";
   progress: number;
   message: string | null;
+  duplicate: { scan: { id: string; number: string } | null; workslips: string[] } | null;
   scan: {
     id: string;
     number: string;
@@ -98,6 +100,7 @@ export function ScanIntake({ maxMb, willRead }: { maxMb: number; willRead: boole
         file.size > maxMb * 1024 * 1024
           ? `Larger than ${maxMb} MB. Scan at a lower resolution or split it.`
           : null,
+      duplicate: null,
       scan: null,
     }));
     setItems((prev) => {
@@ -126,13 +129,14 @@ export function ScanIntake({ maxMb, willRead }: { maxMb: number; willRead: boole
     );
   }
 
-  function uploadOne(item: Item): Promise<void> {
+  function uploadOne(item: Item, allowDuplicate = false): Promise<void> {
     return new Promise((resolve) => {
       const fd = new FormData();
       fd.set("file", item.file, item.file.name || (item.capture === "camera" ? "photo.jpg" : "scan"));
       fd.set("rotation", String(item.rotation));
       fd.set("capture", item.capture);
       fd.set("requestKey", item.requestKey);
+      if (allowDuplicate) fd.set("allow_duplicate", "1");
       const xhr = new XMLHttpRequest();
       xhr.open("POST", "/api/scans");
       xhr.upload.onprogress = (e) => {
@@ -141,22 +145,32 @@ export function ScanIntake({ maxMb, willRead }: { maxMb: number; willRead: boole
       xhr.onload = () => {
         let body: {
           ok?: boolean;
+          code?: string;
           message?: string;
           id?: string;
           number?: string;
           status?: string;
           label?: string;
+          duplicate?: Item["duplicate"];
         } = {};
         try {
           body = JSON.parse(xhr.responseText);
         } catch {
           body = {};
         }
-        if (xhr.status >= 200 && xhr.status < 300 && body.ok && body.id) {
+        if (xhr.status === 409 && body.code === "duplicate_file" && body.duplicate) {
+          update(item.key, {
+            state: "confirm",
+            progress: 0,
+            message: body.message ?? "This exact file was uploaded before. Upload it again anyway?",
+            duplicate: body.duplicate,
+          });
+        } else if (xhr.status >= 200 && xhr.status < 300 && body.ok && body.id) {
           update(item.key, {
             state: "sent",
             progress: 100,
             message: null,
+            duplicate: null,
             scan: {
               id: body.id,
               number: body.number ?? "",
@@ -228,6 +242,12 @@ export function ScanIntake({ maxMb, willRead }: { maxMb: number; willRead: boole
     }, 3000);
     return () => clearInterval(t);
   }, [pendingKey]);
+
+  async function uploadAnyway(item: Item) {
+    setBusy(true);
+    await uploadOne(item, true);
+    setBusy(false);
+  }
 
   const waiting = items.filter((i) => i.state === "ready" || i.state === "error").length;
   const sent = items.filter((i) => i.scan);
@@ -321,7 +341,46 @@ export function ScanIntake({ maxMb, willRead }: { maxMb: number; willRead: boole
                       {i.progress}%
                     </progress>
                   ) : null}
-                  {i.message ? <span className="error">{i.message}</span> : null}
+                  {i.state === "confirm" ? (
+                    <div
+                      className="notice warn scan-confirm"
+                      role="group"
+                      aria-label={`${i.file.name} was uploaded before`}
+                    >
+                      <div>
+                        <span>
+                          {i.message}
+                          {i.duplicate?.scan ? (
+                            <>
+                              {" "}
+                              <Link href={`/scans/${i.duplicate.scan.id}`} target="_blank">
+                                Open {i.duplicate.scan.number}
+                              </Link>
+                            </>
+                          ) : null}
+                        </span>
+                        <span className="meta">
+                          Nothing has been stored yet. If you upload it again it is read again, and tickets
+                          that already have workslips are flagged as possible duplicates on their new drafts.
+                        </span>
+                        <div className="row wrap">
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-primary"
+                            disabled={busy}
+                            onClick={() => uploadAnyway(i)}
+                          >
+                            Upload anyway
+                          </button>
+                          <button type="button" className="btn btn-sm" onClick={() => remove(i.key)}>
+                            Don&apos;t upload
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ) : i.message ? (
+                    <span className="error">{i.message}</span>
+                  ) : null}
                   {i.scan ? (
                     <span>
                       <Link href={`/scans/${i.scan.id}`}>{i.scan.number}</Link> · {i.scan.label}
