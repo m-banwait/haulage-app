@@ -14,7 +14,14 @@ import { truckCosts } from "@/domain/payableViews";
 import { canSeeBills } from "@/domain/payables";
 import { listPayees } from "@/domain/directory";
 import { INVOICE_STATUS_LABEL } from "@/domain/invoices";
-import { getTruck, listAssignments, listTruckDocuments, listUnitNumbers } from "@/domain/fleet";
+import {
+  canSetDayDrivers,
+  getTruck,
+  listAssignments,
+  listDayDrivers,
+  listTruckDocuments,
+  listUnitNumbers,
+} from "@/domain/fleet";
 import { listWorkslips } from "@/domain/workslips";
 import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
@@ -22,6 +29,7 @@ import { formatQuantity, sumDecimals } from "@/lib/quantities";
 import { ActionForm, SelectField, SubmitButton, TextAreaField, TextField } from "@/components/forms";
 import { TruckCostsTab } from "@/components/bill-parts";
 import { CollectionBadge } from "@/components/receipt-parts";
+import { DayDrivers } from "@/components/day-drivers";
 import { Badge, Dash, EmptyState, Notice, PageHeader, PayeeLabel, StatusBadge, Tabs } from "@/components/ui";
 import { can } from "@/server/context";
 import { loadOr404, readParams, type SearchParams } from "@/server/page";
@@ -61,16 +69,19 @@ export default async function TruckPage({
     (sp.tab === "costs" && bills)
       ? sp.tab
       : "workslips";
-  const [work, assignments, numbers, documents, drivers, invoiced, collected, costs] = await Promise.all([
-    listWorkslips(ctx, { truckId: truck.id }, { sort: sp.sort ?? "service_date", dir: sp.dir ?? "desc" }),
-    listAssignments(ctx, truck.id),
-    listUnitNumbers(ctx, truck.id),
-    listTruckDocuments(ctx, truck.id),
-    truck.ownership === "own" ? listPayees(ctx, "driver") : Promise.resolve([]),
-    billing ? truckInvoices(ctx, truck.id) : Promise.resolve(null),
-    money ? truckCollections(ctx, truck.id) : Promise.resolve(null),
-    bills && tab === "costs" ? truckCosts(ctx, truck.id) : Promise.resolve(null),
-  ]);
+  const own = truck.ownership === "own";
+  const [work, assignments, numbers, documents, drivers, invoiced, collected, costs, dayDrivers] =
+    await Promise.all([
+      listWorkslips(ctx, { truckId: truck.id }, { sort: sp.sort ?? "service_date", dir: sp.dir ?? "desc" }),
+      listAssignments(ctx, truck.id),
+      listUnitNumbers(ctx, truck.id),
+      listTruckDocuments(ctx, truck.id),
+      truck.ownership === "own" ? listPayees(ctx, "driver") : Promise.resolve([]),
+      billing ? truckInvoices(ctx, truck.id) : Promise.resolve(null),
+      money ? truckCollections(ctx, truck.id) : Promise.resolve(null),
+      bills && tab === "costs" ? truckCosts(ctx, truck.id) : Promise.resolve(null),
+      own ? listDayDrivers(ctx, truck.id) : Promise.resolve([]),
+    ]);
   const manage = can(ctx, "fleet.manage");
   const enter = can(ctx, "workslip.enter");
   const active = truck.status === "active";
@@ -80,6 +91,8 @@ export default async function TruckPage({
     null;
   const upcoming = assignments.filter((a) => new Date(a.starts_at) > now);
   const today = todayIn(ctx.timezone);
+  const todayDriver = dayDrivers.find((d) => d.work_date === today) ?? null;
+  const daysAhead = dayDrivers.filter((d) => d.work_date >= today).length;
   const dated = work.filter((w) => w.service_date && w.status !== "rejected").map((w) => w.service_date!);
   const firstWork = dated.length ? dated.reduce((a, b) => (a < b ? a : b)) : null;
   const lastWork = dated.length ? dated.reduce((a, b) => (a > b ? a : b)) : null;
@@ -95,9 +108,10 @@ export default async function TruckPage({
       {sp.done === "created" ? (
         <Notice tone="ok">
           Truck {unit} added.{" "}
-          {truck.ownership === "own" && !current ? (
+          {own && !current ? (
             <>
-              <Link href={tabHref("assignments")}>Assign a driver</Link> so its work can be approved.
+              Each ticket names who drove. <Link href={tabHref("assignments")}>Set a default driver</Link> if
+              one person usually drives it.
             </>
           ) : null}
         </Notice>
@@ -110,9 +124,13 @@ export default async function TruckPage({
       {sp.done === "reactivated" && active ? (
         <Notice tone="ok">
           Truck {unit} is back in service.{" "}
-          {truck.ownership === "own" && !current ? (
-            <Link href={tabHref("assignments")}>Assign a driver.</Link>
-          ) : null}
+          {own && !current ? <Link href={tabHref("assignments")}>Set a default driver.</Link> : null}
+        </Notice>
+      ) : null}
+      {sp.done === "day_driver_removed" ? (
+        <Notice tone="ok">
+          Driver removed from {sp.day && /^\d{4}-\d{2}-\d{2}$/.test(sp.day) ? formatDate(sp.day) : "that day"}
+          . Tickets that day suggest the truck&apos;s default driver again.
         </Notice>
       ) : null}
       {sp.done === "assignment_ended" ? (
@@ -130,13 +148,29 @@ export default async function TruckPage({
           </span>
         }
         subtitle={
-          current ? (
+          own && active ? (
+            <>
+              {todayDriver ? (
+                <>
+                  Today: <PayeeLabel type="drivered" name={todayDriver.driver_name} />
+                  {current ? ` · default driver ${current.payee_name}` : ""}
+                </>
+              ) : current ? (
+                <>
+                  Default driver: <PayeeLabel type={current.assignment_type} name={current.payee_name} />{" "}
+                  since {formatDateTime(current.starts_at, ctx.timezone)}
+                </>
+              ) : (
+                "No default driver. Each ticket names who drove."
+              )}
+            </>
+          ) : current ? (
             <>
               Now: <PayeeLabel type={current.assignment_type} name={current.payee_name} /> since{" "}
               {formatDateTime(current.starts_at, ctx.timezone)}
             </>
           ) : active ? (
-            "No driver or broker assigned right now."
+            "No broker assignment right now."
           ) : (
             `Archived${truck.archived_reason ? ` — ${truck.archived_reason}` : ""}. Its tickets and history are kept.`
           )
@@ -189,8 +223,8 @@ export default async function TruckPage({
               ...(bills ? [{ key: "costs", label: "Driver or broker costs", href: tabHref("costs") }] : []),
               {
                 key: "assignments",
-                label: "Assignments",
-                count: assignments.length,
+                label: own ? "Drivers" : "Assignments",
+                count: own ? daysAhead + (current ? 1 : 0) : assignments.length,
                 href: tabHref("assignments"),
               },
               { key: "numbers", label: "Unit numbers", count: numbers.length, href: tabHref("numbers") },
@@ -290,15 +324,24 @@ export default async function TruckPage({
           ) : null}
 
           {tab === "assignments" ? (
-            <section className="stack" style={{ gap: 18 }} aria-label="Assignments">
+            <section className="stack" style={{ gap: 18 }} aria-label={own ? "Drivers" : "Assignments"}>
+              {own ? (
+                <DayDrivers
+                  truckId={truck.id}
+                  rows={dayDrivers}
+                  drivers={drivers}
+                  today={today}
+                  canEdit={canSetDayDrivers(ctx) && active}
+                />
+              ) : null}
               <div className="card flush">
                 <div className="card-header">
-                  <h2>Who the work belongs to, over time</h2>
+                  <h2>{own ? "Default driver, over time" : "Who the work belongs to, over time"}</h2>
                 </div>
                 {assignments.length === 0 ? (
-                  <EmptyState title="No assignments yet">
-                    {truck.ownership === "own"
-                      ? "Assign a driver so this truck's work can be approved."
+                  <EmptyState title={own ? "No default driver" : "No assignments yet"}>
+                    {own
+                      ? "Each ticket names who drove. Set a default if one driver usually drives this truck."
                       : "Brokered trucks are assigned to their broker when added."}
                   </EmptyState>
                 ) : (
@@ -355,17 +398,18 @@ export default async function TruckPage({
               {manage && active ? (
                 <div className="grid grid-2">
                   <div className="card">
-                    <h2>{truck.ownership === "own" ? "Assign a driver" : "Add a broker assignment"}</h2>
+                    <h2>{own ? "Set the default driver" : "Add a broker assignment"}</h2>
                     <div className="stack">
                       <p className="small muted">
-                        An open-ended assignment that started earlier ends when this one starts — use a start
-                        time for a mid-day driver change. Approved tickets keep the payee recorded on them.
+                        {own
+                          ? "The default is suggested on new tickets when no driver is set for the day. It can change at any time; approved tickets keep the driver recorded on them. An open-ended default that started earlier ends when this one starts."
+                          : "An open-ended assignment that started earlier ends when this one starts. Approved tickets keep the payee recorded on them."}
                       </p>
                       <ActionForm
                         action={addAssignmentAction}
                         className="stack-form"
                         resetOnSuccess
-                        aria-label="Add assignment"
+                        aria-label={own ? "Set the default driver" : "Add assignment"}
                       >
                         <input type="hidden" name="id" value={truck.id} />
                         {truck.ownership === "own" ? (
@@ -399,7 +443,7 @@ export default async function TruckPage({
                         </div>
                         <TextField name="notes" label="Notes" />
                         <div>
-                          <SubmitButton>Add assignment</SubmitButton>
+                          <SubmitButton>{own ? "Set default driver" : "Add assignment"}</SubmitButton>
                         </div>
                       </ActionForm>
                     </div>
@@ -408,10 +452,14 @@ export default async function TruckPage({
                     .filter((a): a is NonNullable<typeof a> => Boolean(a && !a.ends_at))
                     .map((a) => (
                       <details className="panel" key={a.id}>
-                        <summary>End {a.payee_name}&apos;s assignment</summary>
+                        <summary>
+                          {own ? `End ${a.payee_name} as default driver` : `End ${a.payee_name}'s assignment`}
+                        </summary>
                         <div className="panel-body">
                           <p className="small muted">
-                            Leaves the truck unassigned from the end until a new assignment starts.
+                            {own
+                              ? "Leaves the truck with no default driver from the end. Tickets then name their driver."
+                              : "Leaves the truck unassigned from the end until a new assignment starts."}
                           </p>
                           <ActionForm
                             action={endAssignmentAction}
@@ -608,12 +656,20 @@ export default async function TruckPage({
                   </>
                 )}
               </dd>
-              <dt>Assigned now</dt>
+              {own && todayDriver ? (
+                <>
+                  <dt>Driver today</dt>
+                  <dd>
+                    <PayeeLabel type="drivered" name={todayDriver.driver_name} />
+                  </dd>
+                </>
+              ) : null}
+              <dt>{own ? "Default driver" : "Assigned now"}</dt>
               <dd>
                 {current ? (
                   <PayeeLabel type={current.assignment_type} name={current.payee_name} />
                 ) : (
-                  <span className="muted">Unassigned</span>
+                  <span className="muted">{own ? "None" : "Unassigned"}</span>
                 )}
               </dd>
               <dt>Work recorded</dt>
@@ -663,7 +719,8 @@ export default async function TruckPage({
                   </div>
                   <TextAreaField name="notes" label="Notes" defaultValue={truck.notes} rows={2} />
                   <p className="meta">
-                    To change the unit number use the Unit numbers tab; to change the driver use Assignments.
+                    To change the unit number use the Unit numbers tab; to change the driver use{" "}
+                    {own ? "Drivers" : "Assignments"}.
                   </p>
                   <div>
                     <SubmitButton>Save details</SubmitButton>
@@ -737,7 +794,7 @@ export default async function TruckPage({
                   />
                   <p className="meta">
                     {truck.ownership === "own"
-                      ? "Assign a driver afterwards on the Assignments tab."
+                      ? "Set a default driver afterwards on the Drivers tab if you want one."
                       : "The truck is assigned to its broker again from this date."}
                   </p>
                   <div>

@@ -21,6 +21,7 @@ import {
   SOURCE_LABEL,
   type WorkslipDetail,
 } from "@/domain/workslips";
+import { DRIVER_SOURCE_LABEL } from "@/domain/truckLookup";
 import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { formatCents } from "@/lib/money";
@@ -397,6 +398,9 @@ export default async function WorkslipPage({
                   <dt>{ws.approval.assignment_type === "brokered" ? "Broker" : "Driver"}</dt>
                   <dd>
                     <PayeeLink ws={ws} name={ws.approval.payee_name} />
+                    {ws.approval.driver_source ? (
+                      <div className="meta">{DRIVER_SOURCE_LABEL[ws.approval.driver_source]}</div>
+                    ) : null}
                   </dd>
                   <dt>Approved</dt>
                   <dd>
@@ -426,7 +430,12 @@ export default async function WorkslipPage({
                         ? "Driver"
                         : "Payee"}
                   </dt>
-                  <dd>{r.payee_name ? <PayeeLink ws={ws} name={r.payee_name} /> : <Dash />}</dd>
+                  <dd>
+                    {r.payee_name ? <PayeeLink ws={ws} name={r.payee_name} /> : <Dash />}
+                    {r.driver_source ? (
+                      <div className="meta">{DRIVER_SOURCE_LABEL[r.driver_source]}</div>
+                    ) : null}
+                  </dd>
                 </dl>
                 {review.resolution?.status === "ambiguous" ? (
                   <Notice tone="warn">{review.resolution.message}</Notice>

@@ -4,11 +4,19 @@ import {
   addTaxRateAction,
   generatePeriodsAction,
   updatePeriodDueDatesAction,
+  updateReturnModeAction,
   updateTaxProfileAction,
 } from "@/app/actions/tax";
 import { ActionForm, CheckboxField, SelectField, SubmitButton, TextField } from "@/components/forms";
 import { Badge, EmptyState, Forbidden, Notice, PageHeader } from "@/components/ui";
-import { getTaxProfile, listFrequencies, listPeriods, listTaxRates, setupIssues } from "@/domain/tax";
+import {
+  getTaxProfile,
+  listFrequencies,
+  listPeriods,
+  listTaxRates,
+  RETURN_MODE_LABEL,
+  setupIssues,
+} from "@/domain/tax";
 import { listActiveMemberNames } from "@/domain/users";
 import { addDays, formatDate, todayIn } from "@/lib/dates";
 import { keepUntil } from "@/lib/gstReturn";
@@ -81,7 +89,7 @@ export async function GstHstPage() {
         subtitle="Ontario, CAD. HST is recorded when an invoice is issued. Returns are not filed or paid from the app."
         actions={
           <Link className="btn" href="/gst-hst">
-            GST/HST returns
+            {profile.return_mode === "app" ? "GST/HST returns" : "GST/HST reports"}
           </Link>
         }
       />
@@ -157,6 +165,54 @@ export async function GstHstPage() {
           accountant before launch.
         </Notice>
       ) : null}
+
+      <section className="card" aria-labelledby="mode-h">
+        <h2 id="mode-h">Return preparation</h2>
+        <p className="meta" style={{ marginTop: 0 }}>
+          Now: <strong>{RETURN_MODE_LABEL[profile.return_mode]}</strong>. Either way, HST is recorded on every
+          invoice, credit note and advance, input tax credits are recorded on supplier invoices, and both
+          registers stay in GST/HST with their CSV exports.
+        </p>
+        <ActionForm action={updateReturnModeAction} className="stack-form" aria-label="Return preparation">
+          <input type="hidden" name="revision" value={profile.revision} />
+          <fieldset className="choice-list">
+            <legend className="sr-only">Where GST/HST returns are prepared</legend>
+            <label className="check">
+              <input
+                type="radio"
+                name="return_mode"
+                value="app"
+                defaultChecked={profile.return_mode === "app"}
+              />
+              <span>
+                <strong>{RETURN_MODE_LABEL.app}</strong>
+                <span className="meta block">
+                  Worksheet, outside entries, exceptions, approve and lock, accountant package, and records of
+                  the filing and payment.
+                </span>
+              </span>
+            </label>
+            <label className="check">
+              <input
+                type="radio"
+                name="return_mode"
+                value="external"
+                defaultChecked={profile.return_mode === "external"}
+              />
+              <span>
+                <strong>{RETURN_MODE_LABEL.external}</strong>
+                <span className="meta block">
+                  GST/HST shows sales tax and input tax credits by reporting period, with due dates as
+                  reminders. No worksheet, approval, filing or payment records here.
+                </span>
+              </span>
+            </label>
+          </fieldset>
+          <div className="form-actions">
+            <SubmitButton variant="secondary">Save return preparation</SubmitButton>
+          </div>
+        </ActionForm>
+      </section>
 
       <section className="card" aria-labelledby="profile-h">
         <h2 id="profile-h">Registration and method</h2>

@@ -42,6 +42,8 @@ export async function enterWorkslip(
     quantity: string;
     unit: string;
     paperName?: string;
+    /** Company trucks: choose someone other than the suggested driver. */
+    driver?: string;
   },
 ) {
   await page.goto("/workslips/new");
@@ -50,7 +52,12 @@ export async function enterWorkslip(
   await field(page, "Service date").fill(o.date);
   await field(page, "Customer").selectOption({ label: o.customer });
   await field(page, "Truck").selectOption({ label: o.truckLabel });
-  await expect(page.getByRole("status").filter({ hasText: /^(Driver|Broker):/ })).toBeVisible();
+  await expect(
+    page.getByRole("status").filter({
+      hasText: /^(Broker:|Truck's default driver:|Driver set for this day:|This truck has no default)/,
+    }),
+  ).toBeVisible();
+  if (o.driver) await field(page, "Driver").selectOption({ label: o.driver });
   if (o.paperName) await page.getByLabel("Driver name written on the ticket (optional)").fill(o.paperName);
   await field(page, "Billing basis").selectOption({ label: o.basis });
   await field(page, "Quantity").fill(o.quantity);

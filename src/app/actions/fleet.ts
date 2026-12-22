@@ -6,7 +6,9 @@ import {
   createTruck,
   endAssignment,
   reactivateTruck,
+  removeDayDriver,
   renumberTruck,
+  setDayDrivers,
   updateTruck,
 } from "@/domain/fleet";
 import { commitTruckImport, previewTruckImport } from "@/domain/fleetImport";
@@ -68,6 +70,28 @@ export async function endAssignmentAction(fd: FormData): Promise<ActionResult> {
   return act(async (ctx) => {
     await endAssignment(ctx, String(fd.get("assignment_id") ?? ""), formObject(fd));
     return { ok: true, redirectTo: `/fleet/${idOf(fd)}?tab=assignments&done=assignment_ended` };
+  });
+}
+
+export async function setDayDriversAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const r = await setDayDrivers(ctx, idOf(fd), formObject(fd), requestKeyOf(fd));
+    const what = r.days === 1 ? "that day" : `those ${r.days} days`;
+    return {
+      ok: true,
+      message:
+        r.added === 0
+          ? `${r.driverName} was already set for ${what}. Nothing changed.`
+          : `${r.driverName} is the driver for ${what}${r.replaced ? ` (replaced ${r.replaced} earlier choice${r.replaced === 1 ? "" : "s"})` : ""}. New tickets suggest them; each ticket can still name someone else.`,
+    };
+  });
+}
+
+export async function removeDayDriverAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const r = await removeDayDriver(ctx, String(fd.get("day_driver_id") ?? ""), formObject(fd));
+    const q = new URLSearchParams({ tab: "assignments", done: "day_driver_removed", day: r.workDate });
+    return { ok: true, redirectTo: `/fleet/${r.truckId}?${q.toString()}` };
   });
 }
 

@@ -186,9 +186,10 @@ export async function listPayees(
   return tx.many<PayeeRow>(sql`
     SELECT p.*, reg.status AS tax_status, reg.gst_hst_number, reg.verified_on AS tax_verified_on,
       (SELECT string_agg(DISTINCT un.unit_number, ', ' ORDER BY un.unit_number)
-         FROM truck_assignment a
+         FROM (SELECT a.truck_id FROM truck_assignment a WHERE a.${fk} = p.id AND a.valid_during @> now()
+               ${type === "driver" ? sql`UNION SELECT x.truck_id FROM truck_day_driver x WHERE x.driver_id = p.id AND x.work_date = ${today}::date AND x.removed_at IS NULL` : sql.empty}) a
          JOIN truck_unit_number un ON un.truck_id = a.truck_id AND daterange(un.valid_from, un.valid_to) @> ${today}::date
-        WHERE a.${fk} = p.id AND a.valid_during @> now()) AS current_trucks
+        ) AS current_trucks
       ${type === "broker" ? sql`, (SELECT count(*)::int FROM truck t WHERE t.broker_id = p.id AND t.status = 'active') AS truck_count` : sql.empty}
     FROM ${table} p
     LEFT JOIN payee_tax_registration reg ON reg.${fk} = p.id
@@ -283,6 +284,17 @@ export async function setDirectoryStatus(
         throw validation(
           `This ${table} still has a current or future truck assignment. End it in the truck's Assignments tab first.`,
         );
+      }
+      if (table === "driver") {
+        const days = await tx.one<{ n: number }>(sql`
+          SELECT count(*)::int AS n FROM truck_day_driver
+          WHERE company_id = ${ctx.companyId} AND driver_id = ${id} AND removed_at IS NULL
+            AND work_date >= ${todayIn(ctx.timezone)}::date`);
+        if (days.n > 0) {
+          throw validation(
+            `This driver is still set on a truck for ${days.n} day${days.n === 1 ? "" : "s"} from today. Remove them in the truck's Drivers tab first.`,
+          );
+        }
       }
     }
     await updateWithRevision(

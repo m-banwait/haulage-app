@@ -32,6 +32,7 @@ import {
   revisionField,
 } from "@/server/validation";
 import { REGISTER_EVENT_LABEL, type RegisterEventType } from "./billingReports";
+import type { ReturnMode } from "./tax";
 import { isUuid } from "./common";
 import { appliedByReceipt } from "./receipts";
 
@@ -59,6 +60,20 @@ export function returnRights(ctx: Ctx) {
     unlock: ctx.roles.includes("administrator"),
     configure: can(ctx, "tax.configure"),
   };
+}
+
+export const RETURNS_OFF =
+  "GST/HST return preparation is turned off in Settings → GST/HST. Turn it back on to work on returns here.";
+
+/** Where this company prepares its GST/HST returns: here ('app') or in other software ('external'). */
+export async function returnMode(ctx: Ctx, tx: Db = db()): Promise<ReturnMode> {
+  const r = await tx.maybeOne<{ return_mode: ReturnMode }>(sql`
+    SELECT return_mode FROM company_tax_profile WHERE company_id = ${ctx.companyId}`);
+  return r?.return_mode ?? "app";
+}
+
+async function requireAppReturns(ctx: Ctx, tx: Db = db()) {
+  if ((await returnMode(ctx, tx)) !== "app") throw validation(RETURNS_OFF);
 }
 
 // ---------------------------------------------------------------------------------- Periods
@@ -132,12 +147,14 @@ export interface ReturnProfile {
   fiscal_year_end_day: number | null;
   retention_years: number;
   reviewer_name: string | null;
+  return_mode: ReturnMode;
 }
 
 async function loadProfile(tx: Db, ctx: Ctx): Promise<ReturnProfile> {
   return tx.one<ReturnProfile>(sql`
     SELECT coalesce(p.legal_name, c.legal_name) AS legal_name, p.business_name, p.gst_hst_account, p.method,
-           p.fiscal_year_end_month, p.fiscal_year_end_day, p.retention_years, u.name AS reviewer_name
+           p.fiscal_year_end_month, p.fiscal_year_end_day, p.retention_years, u.name AS reviewer_name,
+           p.return_mode
     FROM company c JOIN company_tax_profile p ON p.company_id = c.id
     LEFT JOIN auth_user u ON u.id = p.reviewer_user_id
     WHERE c.id = ${ctx.companyId}`);
@@ -628,6 +645,8 @@ export interface PeriodSummary {
   payment_due_date: string;
   status: "open" | "locked";
   lines: ReturnLines;
+  /** Recorded in the app only (no outside entries): for companies that file with other software. */
+  recorded: { salesBase: number; salesTax: number; itc: number; sales: number; purchases: number };
   activity: boolean;
   version: number | null;
   filed_on: string | null;
@@ -712,6 +731,13 @@ export async function periodSummaries(ctx: Ctx, tx: Db = db()): Promise<PeriodSu
       payment_due_date: r.payment_due_date,
       status: r.status,
       lines,
+      recorded: {
+        salesBase: centsOf(r.s_base),
+        salesTax: centsOf(r.s_tax),
+        itc: centsOf(r.p_itc),
+        sales: r.s_n,
+        purchases: r.p_n,
+      },
       activity: r.s_n + r.p_n + OUTSIDE_KINDS.reduce((s, k) => s + out[k].count, 0) > 0,
       version: r.version,
       filed_on: r.filed_on,
@@ -1309,6 +1335,7 @@ export async function addOutsideEntry(
   requestKey?: string | null,
 ) {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   const data = parseInput(entrySchema, input);
   const amounts = entryAmounts(data.kind, data.base, data.tax);
   if (!file && !data.evidence_note) {
@@ -1371,6 +1398,7 @@ export async function addOutsideEntry(
 
 export async function decideOutsideEntry(ctx: Ctx, entryId: string, input: Record<string, unknown>) {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       decision: z.enum(["accept", "withdraw"], { error: "Choose accept or withdraw." }),
@@ -1601,6 +1629,7 @@ export async function previewOutsideImport(
   text: string,
 ): Promise<ImportPreview> {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   const tx = db();
   const period = await loadPeriod(tx, ctx, periodId);
   if (period.status !== "open") throw validation("This period is approved and locked.");
@@ -1617,6 +1646,7 @@ export async function importOutsideEntries(
   requestKey?: string | null,
 ) {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   return withTx(async (tx) =>
     onceForRequest(
       tx,
@@ -1690,6 +1720,7 @@ export async function importOutsideEntries(
 
 export async function reconcileOutside(ctx: Ctx, periodId: string, input: Record<string, unknown>) {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       decision: z.enum(["reconciled", "none", "pending"], { error: "Choose what to record." }),
@@ -1777,6 +1808,7 @@ export async function reconcileOutside(ctx: Ctx, periodId: string, input: Record
 
 export async function reviewTaxEvent(ctx: Ctx, input: Record<string, unknown>) {
   requirePermission(ctx, "tax.review");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       side: z.enum(["sales", "purchases"], { error: "Choose the entry." }),
@@ -1874,6 +1906,7 @@ export async function approveReturn(
   requestKey?: string | null,
 ) {
   requirePermission(ctx, "period.close");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       fingerprint: reqText("Reload the page and review the worksheet again.", 64),
@@ -1988,6 +2021,7 @@ export async function unlockReturn(ctx: Ctx, periodId: string, input: Record<str
   if (!ctx.roles.includes("administrator")) {
     throw forbidden("Only an administrator can unlock an approved return.");
   }
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({ reason: reqText("Say why the approved return is unlocked.", 500), revision: revisionField }),
     input,
@@ -2044,6 +2078,7 @@ async function currentLocked(tx: Db, ctx: Ctx, periodId: string) {
 
 export async function recordFiling(ctx: Ctx, periodId: string, input: Record<string, unknown>) {
   requirePermission(ctx, "period.close");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       filed_on: reqDate("Enter the date the return was filed."),
@@ -2127,6 +2162,7 @@ export async function recordRemittance(
   requestKey?: string | null,
 ) {
   requirePermission(ctx, "period.close");
+  await requireAppReturns(ctx);
   const data = parseInput(
     z.object({
       kind: z.enum(["payment", "refund"], { error: "Choose payment or refund." }),
@@ -2181,6 +2217,7 @@ export async function recordRemittance(
 
 export async function withdrawRemittance(ctx: Ctx, remittanceId: string, input: Record<string, unknown>) {
   requirePermission(ctx, "period.close");
+  await requireAppReturns(ctx);
   const data = parseInput(z.object({ reason: reqText("Say why it is withdrawn.", 500) }), input);
   if (!isUuid(remittanceId)) throw notFound("Payment record");
   return withTx(async (tx) => {

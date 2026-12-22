@@ -84,6 +84,8 @@ export default async function EditWorkslipPage({
               material_id: r.material_id,
               truck_id: r.truck_id,
               assignment_id: r.assignment_id,
+              driver_id: r.driver_id,
+              driver_source: r.driver_source,
               paper_driver_name: r.paper_driver_name,
               billing_basis: r.billing_basis,
               quantity: r.quantity_written ?? r.quantity,

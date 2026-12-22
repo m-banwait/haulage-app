@@ -50,7 +50,9 @@ test.describe("GST/HST returns (T05–T07, UI05)", () => {
     await page.getByRole("link", { name: /^Outside the app/ }).click();
     await page.getByLabel(/I checked: there are no other sales/).check();
     await page.getByRole("button", { name: "Confirm none" }).click();
-    await expect(page.getByText("Recorded: nothing outside the app for this period.")).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "Compare with your books" }).getByText("✓ Nothing outside the app"),
+    ).toBeVisible();
 
     // Approve and lock version 1.
     await page.getByRole("link", { name: "Worksheet", exact: true }).click();
@@ -118,6 +120,50 @@ test.describe("GST/HST returns (T05–T07, UI05)", () => {
     ).toBeVisible();
     const res = await page.request.get("/api/gst-hst/00000000-0000-4000-8000-000000000000/summary.pdf");
     expect(res.status()).toBe(403);
+  });
+});
+
+test.describe("GST/HST filed with other software (return preparation off)", () => {
+  async function setMode(page: Page, label: RegExp, message: RegExp) {
+    await page.goto("/settings/gst-hst");
+    const form = page.getByRole("form", { name: "Return preparation" });
+    await form.getByRole("radio", { name: label }).check();
+    await form.getByRole("button", { name: "Save return preparation" }).click();
+    await expect(page.getByText(message)).toBeVisible();
+  }
+
+  test("keeps sales tax and credits by period, hides the worksheet and filing, then turns back on", async ({
+    page,
+  }) => {
+    await signIn(page);
+    await setMode(page, /File with other software/, /Return preparation is off/);
+    try {
+      await page.goto("/gst-hst");
+      await expect(page.getByRole("heading", { level: 1, name: "GST/HST reports" })).toBeVisible();
+      await expect(page.getByText("Return preparation is turned off")).toBeVisible();
+      await expect(page.getByRole("link", { name: /^Periods to close/ })).toHaveCount(0);
+      await expect(page.getByRole("link", { name: /Summary CSV/ })).toBeVisible();
+      const href = await periodsTable(page)
+        .locator("tbody tr a[href^='/gst-hst/']")
+        .first()
+        .getAttribute("href");
+      await page.goto(`${href!}?tab=filing`);
+      await expect(page.getByRole("heading", { level: 1 })).toContainText("GST/HST ·");
+      const tabs = page.getByRole("navigation", { name: "Sections" });
+      await expect(tabs.getByRole("link")).toHaveText([/^Sales/, /^Purchases/]);
+      await expect(tabs.getByRole("link", { name: /^Sales/ })).toHaveAttribute("aria-current", "page");
+      await expect(page.getByRole("link", { name: /Input tax credits CSV/ })).toBeVisible();
+      const pdf = await page.request.get(`/api/gst-hst/${href!.split("/").pop()}/summary.pdf`);
+      expect(pdf.status()).toBe(409);
+      const axe = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .analyze();
+      expect(axe.violations.filter((v) => v.impact === "serious" || v.impact === "critical")).toEqual([]);
+    } finally {
+      await setMode(page, /Prepare returns in this app/, /Return preparation is on/);
+    }
+    await page.goto("/gst-hst");
+    await expect(page.getByRole("heading", { level: 1, name: "GST/HST returns" })).toBeVisible();
   });
 });
 

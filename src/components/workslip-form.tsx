@@ -35,6 +35,8 @@ export interface WorkslipFormValues {
   material_id?: string | null;
   truck_id?: string | null;
   assignment_id?: string | null;
+  driver_id?: string | null;
+  driver_source?: string | null;
   paper_driver_name?: string | null;
   billing_basis?: string | null;
   quantity?: string | null;
@@ -64,6 +66,7 @@ interface Lists {
   materials: Array<{ id: string; name: string }>;
   units: Array<{ id: string; code: string; label: string; kind: "time" | "weight" | "count" }>;
   issuers: string[];
+  drivers: Array<{ id: string; name: string; active: boolean }>;
 }
 
 type Resolution =
@@ -78,7 +81,14 @@ type Resolution =
       assignmentId: string;
     }
   | { status: "ambiguous"; message: string; options: Array<{ id: string; label: string; type: string }> }
-  | { status: "none"; message: string };
+  | { status: "none"; message: string }
+  | {
+      /** A company truck: the suggested driver for the day (day driver, then default), if any. */
+      status: "drivered";
+      suggested: { driverId: string; name: string; source: "day" | "default"; label: string } | null;
+      defaultName: string | null;
+      message: string | null;
+    };
 
 const BASIS_KIND: Record<string, "time" | "weight" | "count"> = {
   hour: "time",
@@ -110,6 +120,7 @@ function PayeePanel({
     return <p className="meta">Choose the truck and service date to see who is paid for this work.</p>;
   }
   if (resolution.status === "loading") return <p className="meta">Checking the truck&apos;s assignment…</p>;
+  if (resolution.status === "drivered") return null;
   if (resolution.status === "none") {
     return (
       <div className="notice warn" role="status">
@@ -172,6 +183,81 @@ function PayeePanel({
   );
 }
 
+/**
+ * A company truck's ticket names one company driver. It starts on the driver set for that day or
+ * the truck's default, and the office can choose anyone else.
+ */
+function DriverPicker({
+  drivers,
+  value,
+  manual,
+  resolution,
+  onPick,
+  onReset,
+}: {
+  drivers: Lists["drivers"];
+  value: string;
+  manual: boolean;
+  resolution: Resolution;
+  onPick: (id: string) => void;
+  onReset: () => void;
+}) {
+  const r = resolution.status === "drivered" ? resolution : null;
+  const s = r?.suggested ?? null;
+  const name = (id: string) => drivers.find((d) => d.id === id)?.name ?? "the saved driver";
+  const options = drivers
+    .filter((d) => d.active || d.id === value)
+    .map((d) => ({
+      value: d.id,
+      label: d.name,
+      group: d.active ? "Drivers" : "No longer active",
+    }));
+  const sourceText = s?.source === "day" ? "Driver set for this day" : "Truck's default driver";
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <div className="form-grid">
+        <SelectField
+          name="driver_id"
+          label="Driver"
+          options={options}
+          value={value}
+          onChange={onPick}
+          placeholder="Choose who drove"
+          hint="Any company driver. Needed before approval."
+        />
+      </div>
+      <div className="notice ok" role="status">
+        <User size={18} aria-hidden />
+        <div className="small">
+          {resolution.status === "loading" || resolution.status === "idle" ? (
+            "Checking the truck's driver for that day…"
+          ) : s && manual && value && value !== s.driverId ? (
+            <>
+              Chosen for this ticket. {sourceText}: {s.name}.{" "}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={onReset}>
+                Use {s.name}
+              </button>
+            </>
+          ) : s ? (
+            <>
+              {sourceText}: <strong>{s.name}</strong>
+              {s.label ? ` · ${s.label}` : ""}. Choose someone else if another driver did this work.
+            </>
+          ) : r?.message ? (
+            `${r.message} choose who drove.`
+          ) : (
+            "This truck has no default driver that day. Choose who drove."
+          )}
+          <div className="meta">
+            Exactly one payee: {value ? name(value) : "the driver you choose"} is paid for this ticket; no
+            broker is recorded.
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function WorkslipForm({
   action,
   mode,
@@ -195,6 +281,9 @@ export function WorkslipForm({
   const [truckId, setTruckId] = useState(values.truck_id ?? "");
   const [startTime, setStartTime] = useState(values.start_time ?? "");
   const [chosen, setChosen] = useState(values.assignment_id ?? "");
+  // Company trucks: a driver chosen on the ticket stays; otherwise the day's suggestion is used.
+  const [manualDriver, setManualDriver] = useState(values.driver_source === "ticket");
+  const [pickedDriver, setPickedDriver] = useState(values.driver_id ?? "");
   const [customerId, setCustomerId] = useState(values.customer_id ?? "");
   const [jobId, setJobId] = useState(values.job_id ?? "");
   const [basis, setBasis] = useState(values.billing_basis ?? "");
@@ -258,6 +347,10 @@ export function WorkslipForm({
   const jobs = lists.jobs.filter((j) => !customerId || j.customer_id === customerId);
   const units = lists.units.filter((u) => !basis || u.kind === BASIS_KIND[basis]);
   const brokered = resolution.status === "resolved" && resolution.type === "brokered";
+  const ownTruck =
+    resolution.status === "drivered" || trucks.find((t) => t.truck_id === truckId)?.ownership === "own";
+  const suggestedDriver = resolution.status === "drivered" ? (resolution.suggested?.driverId ?? "") : null;
+  const driverValue = manualDriver || suggestedDriver === null ? pickedDriver : suggestedDriver;
 
   return (
     <ActionForm
@@ -417,11 +510,28 @@ export function WorkslipForm({
             label="Start time"
             type="time"
             defaultValue={startTime}
-            hint="Picks the right driver when the truck changed hands that day."
+            hint="Picks the right default driver or broker shift when the truck changed hands that day."
             onChange={setStartTime}
           />
         </div>
-        <PayeePanel resolution={resolution} chosen={chosen} onChoose={setChosen} />
+        {truckId && ownTruck ? (
+          <DriverPicker
+            drivers={lists.drivers}
+            value={driverValue}
+            manual={manualDriver}
+            resolution={resolution}
+            onPick={(id) => {
+              setPickedDriver(id);
+              setManualDriver(true);
+            }}
+            onReset={() => {
+              setManualDriver(false);
+              setPickedDriver("");
+            }}
+          />
+        ) : (
+          <PayeePanel resolution={resolution} chosen={chosen} onChoose={setChosen} />
+        )}
         {brokered || values.paper_driver_name ? (
           <TextField
             name="paper_driver_name"

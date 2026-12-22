@@ -30,7 +30,13 @@ import {
 import { isUuid, likePattern } from "./common";
 import { reopenBlock } from "./invoices";
 import { findCustomerRateId, findPayeeRateId } from "./rates";
-import { resolveAssignment, type AssignmentResolution } from "./truckLookup";
+import {
+  resolveAssignment,
+  suggestDriver,
+  type AssignmentResolution,
+  type DriverSource,
+  type DriverSuggestion,
+} from "./truckLookup";
 
 /**
  * F03 · Workslips (tickets): manual entry, save draft, submit, review queue, correction request,
@@ -75,6 +81,8 @@ const entrySchema = z.object({
   material_id: optUuid,
   truck_id: optUuid,
   assignment_id: optUuid,
+  /** Company trucks only: who drove. Blank means the day's driver or the truck's default. */
+  driver_id: optUuid,
   paper_driver_name: optText(120),
   billing_basis: z.preprocess(
     (v) => (v === "" || v === undefined ? null : v),
@@ -113,6 +121,7 @@ interface RevisionValues {
   assignment_id: string | null;
   assignment_type: "drivered" | "brokered" | null;
   driver_id: string | null;
+  driver_source: DriverSource | null;
   broker_id: string | null;
   payee_name: string | null;
   paper_driver_name: string | null;
@@ -129,9 +138,11 @@ interface RevisionValues {
 }
 
 /**
- * Validates an entry and derives truck, unit number, assignment and normalised quantity.
- * Drafts may be incomplete; anything entered must be valid. The payee always comes from the
- * truck's dated assignment — never from free text.
+ * Validates an entry and derives truck, unit number, payee and normalised quantity.
+ * Drafts may be incomplete; anything entered must be valid. A company truck's ticket names one
+ * company driver: the one chosen on the ticket, otherwise the driver set for that day, otherwise
+ * the truck's default. A brokered truck's ticket belongs only to its broker, from the truck's
+ * dated assignment. Payees never come from free text.
  */
 async function buildRevision(
   tx: Db,
@@ -212,34 +223,59 @@ async function buildRevision(
       ? hoursMismatch(normalized, elapsed)
       : false;
 
-  // Truck, unit number on the service date, and the single payee from the assignment
+  // Truck, unit number on the service date, and the single payee
   let unitNumber: string | null = null;
   let resolution: AssignmentResolution | null = null;
+  let suggestion: DriverSuggestion | null = null;
+  let ownership: "own" | "brokered" | null = null;
   if (e.truck_id) {
-    const truck = await tx.maybeOne<{ id: string }>(
-      sql`SELECT id FROM truck WHERE id = ${e.truck_id} AND company_id = ${ctx.companyId}`,
+    const truck = await tx.maybeOne<{ id: string; ownership: "own" | "brokered" }>(
+      sql`SELECT id, ownership FROM truck WHERE id = ${e.truck_id} AND company_id = ${ctx.companyId}`,
     );
     if (!truck) errors.truck_id = "Choose a truck from your fleet.";
-    else if (e.service_date) {
-      const num = await tx.maybeOne<{ unit_number: string }>(sql`
-        SELECT unit_number FROM truck_unit_number
-        WHERE truck_id = ${e.truck_id} AND daterange(valid_from, valid_to) @> ${e.service_date}::date`);
-      if (!num) errors.truck_id = "This truck was not in service on that date.";
-      else {
-        unitNumber = num.unit_number;
-        resolution = await resolveAssignment(tx, ctx, {
-          truckId: e.truck_id,
-          serviceDate: e.service_date,
-          startTime: e.start_time,
-          chosenAssignmentId: e.assignment_id,
-        });
+    else {
+      ownership = truck.ownership;
+      if (e.service_date) {
+        const num = await tx.maybeOne<{ unit_number: string }>(sql`
+          SELECT unit_number FROM truck_unit_number
+          WHERE truck_id = ${e.truck_id} AND daterange(valid_from, valid_to) @> ${e.service_date}::date`);
+        if (!num) errors.truck_id = "This truck was not in service on that date.";
+        else {
+          unitNumber = num.unit_number;
+          const q = {
+            truckId: e.truck_id,
+            serviceDate: e.service_date,
+            startTime: e.start_time,
+            chosenAssignmentId: e.assignment_id,
+          };
+          if (ownership === "own") suggestion = await suggestDriver(tx, ctx, q);
+          else resolution = await resolveAssignment(tx, ctx, q);
+        }
       }
     }
   }
-  const resolved = resolution?.status === "resolved" ? resolution.option : null;
-  if (e.paper_driver_name && resolved && resolved.assignment_type !== "brokered") {
+  const resolved = ownership === "brokered" && resolution?.status === "resolved" ? resolution.option : null;
+  let driver: { id: string; name: string; source: DriverSource; assignment_id: string | null } | null = null;
+  if (ownership === "brokered" && e.driver_id) {
+    errors.driver_id = "A brokered truck's work belongs only to its broker. Leave the driver empty.";
+  } else if (ownership === "own" && e.driver_id) {
+    const d = await tx.maybeOne<{ display_name: string }>(sql`
+      SELECT display_name FROM driver WHERE id = ${e.driver_id} AND company_id = ${ctx.companyId}`);
+    if (!d) errors.driver_id = "Choose a driver from the list.";
+    else {
+      const s = suggestion?.suggested;
+      driver =
+        s && s.driver_id === e.driver_id
+          ? { id: e.driver_id, name: d.display_name, source: s.source, assignment_id: s.assignment_id }
+          : { id: e.driver_id, name: d.display_name, source: "ticket", assignment_id: null };
+    }
+  } else if (ownership === "own" && suggestion?.suggested) {
+    const s = suggestion.suggested;
+    driver = { id: s.driver_id, name: s.name, source: s.source, assignment_id: s.assignment_id };
+  }
+  if (e.paper_driver_name && ownership === "own") {
     errors.paper_driver_name =
-      "Only brokered tickets record a name written on the paper. A company truck's driver comes from its assignment.";
+      "Only brokered tickets record a name written on the paper. A company truck's ticket names its driver.";
   }
 
   if (Object.keys(errors).length > 0) {
@@ -269,12 +305,14 @@ async function buildRevision(
       material_id: e.material_id,
       truck_id: e.truck_id,
       unit_number: unitNumber,
-      assignment_id: resolved?.assignment_id ?? null,
-      assignment_type: resolved?.assignment_type ?? null,
-      driver_id: resolved?.driver_id ?? null,
-      broker_id: resolved?.broker_id ?? null,
-      payee_name: resolved?.payee_name ?? null,
-      paper_driver_name: resolved?.assignment_type === "brokered" ? e.paper_driver_name : null,
+      assignment_id:
+        ownership === "own" ? (driver?.assignment_id ?? null) : (resolved?.assignment_id ?? null),
+      assignment_type: ownership === "own" ? "drivered" : ownership === "brokered" ? "brokered" : null,
+      driver_id: ownership === "own" ? (driver?.id ?? null) : null,
+      driver_source: ownership === "own" ? (driver?.source ?? null) : null,
+      broker_id: ownership === "brokered" ? (resolved?.broker_id ?? null) : null,
+      payee_name: ownership === "own" ? (driver?.name ?? null) : (resolved?.payee_name ?? null),
+      paper_driver_name: ownership === "brokered" ? e.paper_driver_name : null,
       billing_basis: e.billing_basis,
       quantity,
       quantity_written: e.quantity,
@@ -301,15 +339,15 @@ async function insertRevision(
       company_id, workslip_id, revision_no, source, ticket_issuer, ticket_number, internal_reference,
       internal_reference_reason, service_date, start_time, end_date, end_time, break_minutes, customer_id, job_id,
       pickup_site_id, pickup_location, dropoff_site_id, dropoff_location, material_id, truck_id, unit_number,
-      assignment_id, assignment_type, driver_id, broker_id, payee_name, paper_driver_name, billing_basis, quantity,
-      quantity_written, unit_id, normalized_quantity, normalized_unit, elapsed_hours, hours_mismatch, notes,
+      assignment_id, assignment_type, driver_id, driver_source, broker_id, payee_name, paper_driver_name, billing_basis,
+      quantity, quantity_written, unit_id, normalized_quantity, normalized_unit, elapsed_hours, hours_mismatch, notes,
       change_note, created_by)
     VALUES (
       ${ctx.companyId}, ${workslipId}, ${revisionNo}, ${v.source}, ${v.ticket_issuer}, ${v.ticket_number},
       ${v.internal_reference}, ${v.internal_reference_reason}, ${v.service_date}, ${v.start_time}, ${v.end_date},
       ${v.end_time}, ${v.break_minutes}, ${v.customer_id}, ${v.job_id}, ${v.pickup_site_id}, ${v.pickup_location},
       ${v.dropoff_site_id}, ${v.dropoff_location}, ${v.material_id}, ${v.truck_id}, ${v.unit_number},
-      ${v.assignment_id}, ${v.assignment_type}, ${v.driver_id}, ${v.broker_id}, ${v.payee_name},
+      ${v.assignment_id}, ${v.assignment_type}, ${v.driver_id}, ${v.driver_source}, ${v.broker_id}, ${v.payee_name},
       ${v.paper_driver_name}, ${v.billing_basis}, ${v.quantity}, ${v.quantity_written}, ${v.unit_id},
       ${v.normalized_quantity}, ${v.normalized_unit}, ${v.elapsed_hours}, ${v.hours_mismatch}, ${v.notes},
       ${v.change_note}, ${ctx.userId})
@@ -721,6 +759,7 @@ export async function decideDuplicate(
 export interface CurrentRevision extends RevisionValues {
   id: string;
   revision_no: number;
+  truck_ownership: "own" | "brokered" | null;
   unit_kind: "time" | "weight" | "count" | null;
   unit_code: string | null;
 }
@@ -730,8 +769,9 @@ async function currentRevision(
   ws: { id: string; current_revision_no: number },
 ): Promise<CurrentRevision> {
   return tx.one<CurrentRevision>(sql`
-    SELECT r.*, u.kind AS unit_kind, u.code AS unit_code FROM workslip_revision r
+    SELECT r.*, u.kind AS unit_kind, u.code AS unit_code, t.ownership AS truck_ownership FROM workslip_revision r
     LEFT JOIN unit_of_measure u ON u.id = r.unit_id
+    LEFT JOIN truck t ON t.id = r.truck_id
     WHERE r.workslip_id = ${ws.id} AND r.revision_no = ${ws.current_revision_no}`);
 }
 
@@ -740,10 +780,19 @@ export interface Blocker {
   message: string;
 }
 
+/**
+ * Who the ticket would be paid to, checked again now. Brokered trucks: the broker's dated
+ * assignment. Company trucks: the driver saved on the ticket, with the current suggestion (day
+ * driver or default) to catch a default that changed after a ticket relying on it was saved.
+ */
+export type PayeeCheck =
+  | { kind: "brokered"; resolution: AssignmentResolution | null }
+  | { kind: "drivered"; suggestion: DriverSuggestion | null };
+
 /** Everything that must be true before approval. Shared by the review screen and the server. */
 export function approvalBlockers(
   rev: CurrentRevision,
-  resolution: AssignmentResolution | null,
+  payee: PayeeCheck | null,
   duplicates: DuplicateMatch[],
 ): Blocker[] {
   const b: Blocker[] = [];
@@ -758,7 +807,27 @@ export function approvalBlockers(
   if (!rev.truck_id) b.push({ field: "truck_id", message: "Truck is missing." });
   else if (rev.service_date && !rev.unit_number)
     b.push({ field: "truck_id", message: "The truck was not in service on the service date." });
-  if (rev.truck_id && rev.service_date) {
+  if (rev.truck_id && rev.service_date && rev.unit_number && payee?.kind === "drivered") {
+    const now = payee.suggestion?.suggested ?? null;
+    if (!rev.driver_id) {
+      b.push({
+        field: "driver_id",
+        message:
+          payee.suggestion?.defaults.status === "ambiguous"
+            ? `The truck's default driver changed during ${rev.service_date}. Enter the start time or choose the driver for this ticket.`
+            : "Choose the driver for this ticket. The truck has no default driver and no driver set for that day.",
+      });
+    } else if (rev.driver_source !== "ticket" && now?.driver_id !== rev.driver_id) {
+      b.push({
+        field: "driver_id",
+        message: now
+          ? `The truck's driver for that day changed after this ticket was saved (saved: ${rev.payee_name ?? "none"}; now: ${now.name}). Edit the ticket and confirm who drove.`
+          : `The truck's default driver for that day was removed after this ticket was saved (saved: ${rev.payee_name ?? "none"}). Edit the ticket and confirm who drove.`,
+      });
+    }
+  }
+  const resolution = payee?.kind === "brokered" ? payee.resolution : null;
+  if (rev.truck_id && rev.service_date && rev.unit_number && payee?.kind === "brokered") {
     if (!resolution || resolution.status === "none") {
       b.push({
         field: "truck_id",
@@ -793,17 +862,23 @@ export function approvalBlockers(
 
 export async function reviewState(tx: Db, ctx: Ctx, ws: { id: string; current_revision_no: number }) {
   const rev = await currentRevision(tx, ws);
-  const resolution =
-    rev.truck_id && rev.service_date
-      ? await resolveAssignment(tx, ctx, {
+  const q =
+    rev.truck_id && rev.service_date && rev.unit_number
+      ? {
           truckId: rev.truck_id,
           serviceDate: rev.service_date,
           startTime: rev.start_time,
           chosenAssignmentId: rev.start_time ? null : rev.assignment_id,
-        })
+        }
       : null;
+  const payee: PayeeCheck | null = !q
+    ? null
+    : rev.truck_ownership === "own"
+      ? { kind: "drivered", suggestion: await suggestDriver(tx, ctx, q) }
+      : { kind: "brokered", resolution: await resolveAssignment(tx, ctx, q) };
+  const resolution = payee?.kind === "brokered" ? payee.resolution : null;
   const duplicates = await findDuplicates(tx, ctx, ws.id);
-  return { rev, resolution, duplicates, blockers: approvalBlockers(rev, resolution, duplicates) };
+  return { rev, payee, resolution, duplicates, blockers: approvalBlockers(rev, payee, duplicates) };
 }
 
 /**
@@ -839,7 +914,7 @@ export async function approveWorkslip(
               : "Only workslips in review can be approved. Submit it for review first.",
           );
         }
-        const { rev, resolution, blockers } = await reviewState(tx, ctx, ws);
+        const { rev, payee, resolution, blockers } = await reviewState(tx, ctx, ws);
         if (blockers.length > 0) {
           throw new AppError(
             "validation",
@@ -848,7 +923,34 @@ export async function approveWorkslip(
             { blockers },
           );
         }
-        const option = (resolution as Extract<AssignmentResolution, { status: "resolved" }>).option;
+        // The single payee: the ticket's company driver, or the broker from the truck's assignment.
+        let option: {
+          assignment_id: string | null;
+          assignment_type: "drivered" | "brokered";
+          driver_id: string | null;
+          broker_id: string | null;
+          payee_name: string;
+          driver_source: DriverSource | null;
+        };
+        if (payee?.kind === "drivered") {
+          const d = await tx.one<{ display_name: string }>(sql`
+            SELECT display_name FROM driver WHERE id = ${rev.driver_id} AND company_id = ${ctx.companyId}`);
+          const now = payee.suggestion?.suggested ?? null;
+          // Revisions saved before drivers by day carry no source: they came from the default.
+          const source: DriverSource =
+            rev.driver_source ?? (now && now.driver_id === rev.driver_id ? now.source : "ticket");
+          option = {
+            assignment_id: source === "default" ? (now?.assignment_id ?? null) : null,
+            assignment_type: "drivered",
+            driver_id: rev.driver_id,
+            broker_id: null,
+            payee_name: d.display_name,
+            driver_source: source,
+          };
+        } else {
+          const o = (resolution as Extract<AssignmentResolution, { status: "resolved" }>).option;
+          option = { ...o, driver_source: null };
+        }
         // Strict one-payee rule (also enforced by the database).
         if (option.assignment_type === "drivered" && (!option.driver_id || option.broker_id)) {
           throw validation("Drivered work needs exactly one company driver and no broker.");
@@ -872,11 +974,12 @@ export async function approveWorkslip(
         const approval = await tx.one<{ id: string }>(sql`
           INSERT INTO workslip_approval (company_id, workslip_id, revision_id, revision_no, approved_by, ticket_reference,
             service_date, customer_id, job_id, truck_id, unit_number, assignment_id, assignment_type, driver_id, broker_id,
-            payee_name, billing_basis, quantity, unit_id, normalized_quantity, normalized_unit, customer_rate_id, payee_rate_id)
+            payee_name, driver_source, billing_basis, quantity, unit_id, normalized_quantity, normalized_unit,
+            customer_rate_id, payee_rate_id)
           VALUES (${ctx.companyId}, ${ws.id}, ${rev.id}, ${rev.revision_no}, ${ctx.userId},
             ${rev.ticket_number ?? `Internal: ${ws.number}`}, ${rev.service_date}, ${rev.customer_id}, ${rev.job_id},
             ${rev.truck_id}, ${rev.unit_number}, ${option.assignment_id}, ${option.assignment_type}, ${option.driver_id},
-            ${option.broker_id}, ${option.payee_name}, ${rev.billing_basis}, ${rev.quantity}, ${rev.unit_id},
+            ${option.broker_id}, ${option.payee_name}, ${option.driver_source}, ${rev.billing_basis}, ${rev.quantity}, ${rev.unit_id},
             ${rev.normalized_quantity}, ${rev.normalized_unit}, ${customerRateId}, ${payeeRateId})
           RETURNING id`);
         await tx.exec(sql`
@@ -887,6 +990,7 @@ export async function approveWorkslip(
           details: {
             payee: option.payee_name,
             assignment_type: option.assignment_type,
+            driver_source: option.driver_source,
             customer_rate_missing: customerRateId === null,
             pay_rate_missing: payeeRateId === null,
           },
@@ -1008,6 +1112,7 @@ export interface RevisionDisplay {
   assignment_id: string | null;
   assignment_type: "drivered" | "brokered" | null;
   driver_id: string | null;
+  driver_source: DriverSource | null;
   broker_id: string | null;
   payee_name: string | null;
   paper_driver_name: string | null;
@@ -1032,7 +1137,7 @@ const REVISION_DISPLAY = sql`
   r.break_minutes, r.customer_id, c.name AS customer_name, r.job_id, j.name AS job_name,
   r.pickup_site_id, coalesce(ps.name, r.pickup_location) AS pickup, r.dropoff_site_id, coalesce(ds.name, r.dropoff_location) AS dropoff,
   r.material_id, m.name AS material_name, r.truck_id, r.unit_number, r.assignment_id, r.assignment_type, r.driver_id,
-  r.broker_id, r.payee_name, r.paper_driver_name, r.billing_basis, r.quantity, r.quantity_written, r.unit_id,
+  r.driver_source, r.broker_id, r.payee_name, r.paper_driver_name, r.billing_basis, r.quantity, r.quantity_written, r.unit_id,
   u.code AS unit_code, r.normalized_quantity, r.normalized_unit, r.elapsed_hours, r.hours_mismatch, r.notes,
   r.change_note, cu.name AS created_by_name, r.created_at`;
 
@@ -1085,6 +1190,7 @@ export interface WorkslipDetail {
     revision_no: number;
     customer_rate_id: string | null;
     payee_rate_id: string | null;
+    driver_source: DriverSource | null;
   } | null;
   sameSheet: Array<{ id: string; number: string; status: WorkslipStatus }>;
 }
@@ -1113,7 +1219,7 @@ export async function getWorkslip(ctx: Ctx, id: string, tx: Db = db()): Promise<
       WHERE a.workslip_id = ${ws.id} AND a.removed_at IS NULL ORDER BY a.attached_at`),
     tx.maybeOne<NonNullable<WorkslipDetail["approval"]>>(sql`
       SELECT u.name AS approved_by_name, a.approved_at, a.payee_name, a.assignment_type, a.unit_number, a.revision_no,
-             a.customer_rate_id, a.payee_rate_id
+             a.customer_rate_id, a.payee_rate_id, a.driver_source
       FROM workslip_approval a JOIN auth_user u ON u.id = a.approved_by
       WHERE a.workslip_id = ${ws.id} AND a.superseded_at IS NULL`),
     ws.source_group_id

@@ -9,7 +9,7 @@ import { db, sql, withTx, type Db } from "@/lib/db";
 import { createCompany, updateCompany } from "@/domain/companies";
 import { ctxFor } from "@/domain/ctx";
 import { createCustomer, createPayee, addTaxRegistration, listTaxRegistrations } from "@/domain/directory";
-import { addAssignment, archiveTruck, createTruck, renumberTruck } from "@/domain/fleet";
+import { addAssignment, archiveTruck, createTruck, renumberTruck, setDayDrivers } from "@/domain/fleet";
 import { createJob, createMaterial, createSite, listUnits } from "@/domain/operations";
 import { addCustomerRate, addPayeeRate } from "@/domain/rates";
 import {
@@ -100,6 +100,7 @@ export async function deleteDemoCompany(): Promise<boolean> {
       "payee_tax_registration",
       "customer_rate",
       "payee_rate",
+      "truck_day_driver",
       "truck_assignment",
       "truck_unit_number",
       "truck",
@@ -524,6 +525,14 @@ export async function createDemoCompany(): Promise<string> {
     notes: "Afternoon cover",
   });
   await addAssignment(admin, own["04"]!, { driver_id: drivers[3], start_date: d(-2) });
+  // Any driver on any company truck for a day: Priya Nair, who has no truck of her own today,
+  // covers truck 05 today and tomorrow.
+  await setDayDrivers(admin, own["05"]!, {
+    driver_id: drivers[1]!,
+    from_date: d(0),
+    to_date: d(1),
+    note: "Covering while the regular driver is off",
+  });
 
   // Workslips
   const entry = (e: Partial<EntryInput> & { truck: string; date: string; customer: string }): EntryInput => ({

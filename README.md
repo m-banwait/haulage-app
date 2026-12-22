@@ -1,9 +1,11 @@
-# Haulage app — v0.4
+# Haulage app — v0.5
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
 manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, customer
 receipts applied ticket by ticket, with statements and aging, and driver and broker bills with their
-invoices and input tax credits. The GST/HST return arrives in a later version.
+invoices and input tax credits, and GST/HST returns with period close. If you file GST/HST in
+QuickBooks Online or other software, return preparation can be turned off and the app keeps only
+the GST/HST reports.
 
 Everything runs on this computer only. Nothing is sent to the internet.
 
@@ -55,10 +57,12 @@ The demo company comes with:
 - one driver bill already approved and paid (DB-1001);
 - two tickets held because a driver's GST/HST registration is not recorded;
 - the broker's own invoice DEMO-INV-4471, waiting for the input tax credit decision;
-- a draft invoice for Stonebridge Aggregates.
+- a draft invoice for Stonebridge Aggregates;
+- Priya Nair driving truck 05 for the day the demo was loaded and the day after, while its default
+  driver, Omar Haddad, is off.
 
-If you installed the app before v0.4, the demo has no bills yet. Run
-`docker compose run --rm reset-demo` to reload the demo with them. This also removes anything you
+If you installed the app before v0.4, the demo has no bills yet, and before this update it has no
+driver set for a day. Run `docker compose run --rm reset-demo` to reload the demo with them. This also removes anything you
 added to the demo company yourself, such as test tickets or trucks. Your own company is not touched.
 
 ## Everyday commands
@@ -122,6 +126,27 @@ Only Administrators can do this. Each company has its own logo.
 To change the logo, upload a new file with **Replace logo**. To go back to the standard truck mark,
 choose **Remove logo**. Logos are saved with your attachments and included in backups. Your logo
 also appears at the top of your invoices and credit notes.
+
+## Drivers and trucks
+
+Any driver can drive any of your own trucks on any day. A truck's driver is never locked in.
+
+- **Default driver (optional).** Open **Fleet**, then the truck, then the **Drivers** tab. Under
+  **Set the default driver**, choose the driver and the start date. New tickets for that truck
+  suggest this driver. An Administrator can change or end the default at any time. Tickets that are already
+  approved keep the driver recorded on them.
+- **A driver for a day.** On the same tab, under **Drivers by day**, choose the driver and the day,
+  then **Set driver**. For several days in a row, also fill in **Until** (up to 31 days). New
+  tickets for that truck and day suggest this driver instead of the default. **Remove** takes the
+  day away; tickets then suggest the default driver again. Reviewers and office clerks can do this
+  too.
+- **On the ticket.** In **Truck and payee**, the **Driver** box shows who the app suggests and why.
+  Choose anyone else if another driver did the work, for example when two drivers swap trucks
+  halfway through the day. Each ticket still pays exactly one driver.
+
+If the driver for a day changes after a ticket was saved, the reviewer is asked to edit the ticket
+and confirm who drove before approving it. A brokered truck's work always belongs to its broker,
+so these choices are only for your own trucks.
 
 ## Invoices
 
@@ -335,6 +360,26 @@ credits already recorded, plus anything you add from outside the app. **It never
 pays the CRA.** You do that yourself, then record it here. Only the Administrator and Finance roles
 see returns. Find them under **Finance → GST/HST**.
 
+### If you file with QuickBooks Online or other software
+
+You can turn return preparation off and keep only the GST/HST reports:
+
+1. Open **Settings → GST/HST**.
+2. Under **Return preparation**, choose **File with other software (QuickBooks Online or
+   similar)**, then **Save return preparation**.
+
+**Finance → GST/HST** then becomes **GST/HST reports**. It shows, for each reporting period, the
+sales before tax, the GST/HST you charged, the input tax credits recorded on supplier invoices, the
+net amount and the due dates, with a chart and a **Summary CSV**. Open a period to see its **Sales**
+and **Purchases** registers, each with a CSV download. The worksheet, outside entries, approval,
+accountant package and filing records are hidden, and the app refuses them. HST is still charged on
+every invoice and recorded exactly as before.
+
+These figures cover only what is recorded in this app. Use them to check the return you prepare in
+the other software. To use the worksheet again, choose **Prepare returns in this app** on the same
+page. Returns you approved or filed before you switched stay in the app, and their files can still
+be downloaded.
+
 ### Before your first real return
 
 1. **Settings → GST/HST**: check the legal name, the GST/HST account number, the filing frequency
@@ -429,5 +474,5 @@ to `test-results/screenshots`.
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1 to v0.4 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
+See [STATUS.md](STATUS.md) for what v0.1 to v0.5 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

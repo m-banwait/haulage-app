@@ -5,19 +5,21 @@ v1.0 (fleet reconciliation, restore and deployment) has not started.
 
 v0.1 (company setup and manual entry), v0.2 (invoicing) and v0.3 (receipts) were finished on
 21 December 2026, and v0.4 (driver and broker bills) on 22 December 2026. Added on request after
-v0.1: full use of wide and ultrawide screens, and a company logo.
+v0.1: full use of wide and ultrawide screens, and a company logo. Added on request after v0.5
+(22 December 2026): GST/HST return preparation can be turned off, and any driver can be put on
+any company truck for a day. See the next section.
 
-Evidence for every row below, as of v0.5:
+Evidence for every row below, as of the additions after v0.5:
 
 | Check | Result |
 | --- | --- |
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 200 pass (26 of them for v0.5) |
+| Unit and database tests (`npm test`) | 224 pass (26 of them for v0.5, 24 for the additions after it) |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 42 pass (7 of them for v0.5) |
-| Docker (`docker compose up -d --build`) | Backup taken first. Database change 0009 applied by itself. Healthy; sign-in, every tab of a return, the three downloads, GST/HST settings and the old sales tax register link checked on port 3000. Your own company's records were compared before and after, leaving out only the new columns, and are unchanged. Both companies keep tax records for 6 years by default. |
+| Browser tests (`npm run e2e`) | 46 pass (7 of them for v0.5, 4 for the additions after it) |
+| Docker (`docker compose up -d --build`) | After v0.5: backup taken first, database changes 0010 and 0011 applied by themselves; sign-in, GST/HST settings and returns, fleet, a truck's Drivers tab, drivers and the new workslip form checked on port 3000; your own company's records compared before and after (leaving out only the new columns) and unchanged; both companies start with return preparation on. At v0.5: backup taken first. Database change 0009 applied by itself. Healthy; sign-in, every tab of a return, the three downloads, GST/HST settings and the old sales tax register link checked on port 3000. Your own company's records were compared before and after, leaving out only the new columns, and are unchanged. Both companies keep tax records for 6 years by default. |
 | AWS plan (`terraform validate`) | Not changed in v0.5 (passed at v0.4); not applied |
 
 Test files:
@@ -25,6 +27,13 @@ Test files:
 - `tests/unit/` covers dates, quantities, money and HST rounding, the GST/HST calendar and roles.
 - `tests/integration/` covers database rules, using the `haulage_test` database.
 - `tests/e2e/` holds the Playwright browser tests.
+
+## Added on request after v0.5
+
+| What | How it works | Main code | Tests |
+| --- | --- | --- | --- |
+| **GST/HST return preparation on or off** | Settings → GST/HST → Return preparation. Off ("File with other software") keeps HST on every invoice, the sales and input tax credit registers, period totals, due dates, the chart and CSV downloads (summary, sales tax, input tax credits). The worksheet, outside entries, exceptions, approval, accountant package and filing records are hidden, refused by the app and blocked in the database. Returns approved before the switch stay downloadable. | `0010_gst_return_mode.sql`, `updateReturnMode`, `requireAppReturns`, `src/domain/gstReports.ts`, `/gst-hst` reports view | `return-mode.test.ts` (8); e2e "GST/HST filed with other software (return preparation off)" with an axe scan |
+| **Any driver on any company truck, any day** | A company truck's default driver is optional. The truck's Drivers tab sets a driver for one day or up to 31 days in a row; each ticket suggests the driver for the day, then the default, and can name anyone else. The ticket records where its driver came from. Approval is blocked if the day's driver or the default changed after the ticket was saved, until someone confirms who drove. Still exactly one payee per approved ticket. Brokered trucks are unchanged. | `0011_driver_by_day.sql`, `setDayDrivers`, `suggestDriver`, `buildRevision`, `approvalBlockers`, `src/components/day-drivers.tsx`, driver picker in `workslip-form.tsx` | `drivers-by-day.test.ts` (14), updated `workslips.test.ts` and `fleet.test.ts`; e2e `drivers.spec.ts` (3) |
 
 ## v0.5 workplan items
 

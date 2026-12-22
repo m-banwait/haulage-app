@@ -640,7 +640,12 @@ export function PurchasesTab({
       <section className="card flush" aria-labelledby="purchases-h">
         <div className="card-header">
           <h2 id="purchases-h">Input tax credits claimed ({rows.length})</h2>
-          <span className="meta">Total {formatCents(itc)}</span>
+          <div className="row">
+            <span className="meta">Total {formatCents(itc)}</span>
+            <a className="btn btn-sm" href={`/api/export/gst-hst-purchases?period=${w.period.id}`}>
+              Export CSV
+            </a>
+          </div>
         </div>
         {rows.length === 0 ? (
           <div className="empty">

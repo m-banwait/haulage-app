@@ -136,3 +136,68 @@ export async function resolveAssignment(
     message: `${options.length} assignments cover this truck on ${q.serviceDate}. Enter the start time or choose the shift.`,
   };
 }
+
+// ---------------------------------------------------------------------------------- Drivers
+
+export type DriverSource = "default" | "day" | "ticket";
+
+export const DRIVER_SOURCE_LABEL: Record<DriverSource, string> = {
+  default: "Truck's default driver",
+  day: "Driver for the day",
+  ticket: "Chosen on this ticket",
+};
+
+export interface DriverSuggestion {
+  /** The driver set on the truck for this day, if any. */
+  day: { id: string; driver_id: string; name: string; note: string | null } | null;
+  /** The truck's default driver(s) from its dated assignments. */
+  defaults: AssignmentResolution;
+  /** Who the ticket gets unless the office chooses someone else. */
+  suggested: {
+    driver_id: string;
+    name: string;
+    source: "day" | "default";
+    assignment_id: string | null;
+  } | null;
+}
+
+/** The driver set on a company truck for one day (not removed). */
+export async function dayDriverFor(tx: Db, companyId: string, truckId: string, date: string) {
+  return tx.maybeOne<{ id: string; driver_id: string; name: string; note: string | null }>(sql`
+    SELECT x.id, x.driver_id, d.display_name AS name, x.note
+    FROM truck_day_driver x JOIN driver d ON d.id = x.driver_id
+    WHERE x.company_id = ${companyId} AND x.truck_id = ${truckId} AND x.work_date = ${date}::date
+      AND x.removed_at IS NULL`);
+}
+
+/**
+ * The suggested driver for a company truck's ticket: the driver set for that day, otherwise the
+ * truck's default driver at that time. The office can choose any other driver on the ticket.
+ */
+export async function suggestDriver(
+  tx: Db,
+  ctx: Pick<Ctx, "companyId" | "timezone">,
+  q: { truckId: string; serviceDate: string; startTime?: string | null; chosenAssignmentId?: string | null },
+): Promise<DriverSuggestion> {
+  const [day, defaults] = await Promise.all([
+    dayDriverFor(tx, ctx.companyId, q.truckId, q.serviceDate),
+    resolveAssignment(tx, ctx, q),
+  ]);
+  const def =
+    defaults.status === "resolved" &&
+    defaults.option.assignment_type === "drivered" &&
+    defaults.option.driver_id
+      ? defaults.option
+      : null;
+  const suggested = day
+    ? { driver_id: day.driver_id, name: day.name, source: "day" as const, assignment_id: null }
+    : def
+      ? {
+          driver_id: def.driver_id!,
+          name: def.payee_name,
+          source: "default" as const,
+          assignment_id: def.assignment_id,
+        }
+      : null;
+  return { day, defaults, suggested };
+}

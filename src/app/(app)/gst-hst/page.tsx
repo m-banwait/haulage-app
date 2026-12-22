@@ -1,6 +1,12 @@
-import { Settings } from "lucide-react";
+import { Download, Settings } from "lucide-react";
 import Link from "next/link";
-import { canSeeReturns, periodSummaries, returnRights } from "@/domain/taxReturns";
+import {
+  canSeeReturns,
+  periodSummaries,
+  returnMode,
+  returnRights,
+  type PeriodSummary,
+} from "@/domain/taxReturns";
 import { compareDates, formatDate, todayIn } from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { balanceText, periodLabel, periodRange, ReturnStatusBadge } from "@/components/return-status";
@@ -8,7 +14,7 @@ import { TaxChart } from "@/components/tax-chart";
 import { EmptyState, Forbidden, Notice, PageHeader, Stat } from "@/components/ui";
 import { requireCtx } from "@/server/session";
 
-export const metadata = { title: "GST/HST returns" };
+export const metadata = { title: "GST/HST" };
 
 /** UI05 · Every reporting period that has started: what is due, what is approved and what is filed. */
 export default async function GstHstReturnsPage() {
@@ -16,7 +22,9 @@ export default async function GstHstReturnsPage() {
   if (!canSeeReturns(ctx)) return <Forbidden what="GST/HST returns" />;
   const rights = returnRights(ctx);
   const today = todayIn(ctx.timezone);
-  const periods = await periodSummaries(ctx);
+  const [periods, mode] = await Promise.all([periodSummaries(ctx), returnMode(ctx)]);
+  if (mode === "external")
+    return <ReportsOverview periods={periods} today={today} configure={rights.configure} />;
 
   const ended = periods.filter((p) => compareDates(p.end_date, today) < 0);
   const toClose = ended.filter((p) => p.status === "open");
@@ -36,11 +44,18 @@ export default async function GstHstReturnsPage() {
         title="GST/HST returns"
         subtitle="Prepare each return from the sales tax and input tax credits recorded in the app. You file and pay with the CRA yourself, then record it here."
         actions={
-          rights.configure ? (
-            <Link className="btn" href="/settings/gst-hst">
-              <Settings size={16} aria-hidden /> GST/HST settings
-            </Link>
-          ) : null
+          <>
+            {periods.length ? (
+              <a className="btn" href="/api/export/gst-hst-summary">
+                <Download size={16} aria-hidden /> Summary CSV
+              </a>
+            ) : null}
+            {rights.configure ? (
+              <Link className="btn" href="/settings/gst-hst">
+                <Settings size={16} aria-hidden /> GST/HST settings
+              </Link>
+            ) : null}
+          </>
         }
       />
       {periods.length === 0 ? (
@@ -157,6 +172,169 @@ export default async function GstHstReturnsPage() {
                         {p.paid ? <div className="meta">Paid {formatCents(p.paid)}</div> : null}
                         {p.refunded ? <div className="meta">Refunded {formatCents(p.refunded)}</div> : null}
                       </td>
+                      <td className="nowrap">
+                        {formatDate(p.filing_due_date)}
+                        <div className="meta">
+                          {p.payment_due_date === p.filing_due_date
+                            ? "Return and payment"
+                            : `Return · pay by ${formatDate(p.payment_due_date)}`}
+                        </div>
+                      </td>
+                      <td className="nowrap">{formatDate(p.keep_until)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+    </>
+  );
+}
+
+/**
+ * Return preparation turned off (returns are filed with other software): sales tax and input tax
+ * credits recorded in the app, by reporting period, with due dates as reminders only.
+ */
+function ReportsOverview({
+  periods,
+  today,
+  configure,
+}: {
+  periods: PeriodSummary[];
+  today: string;
+  configure: boolean;
+}) {
+  const current =
+    periods.find((p) => compareDates(p.start_date, today) <= 0 && compareDates(p.end_date, today) >= 0) ??
+    periods[0];
+  const nextDue = [...periods]
+    .filter((p) => compareDates(p.filing_due_date, today) >= 0)
+    .sort((a, b) => compareDates(a.filing_due_date, b.filing_due_date))[0];
+  const plotted = periods.slice(0, 12).reverse();
+  const anyActivity = plotted.some((p) => p.recorded.sales + p.recorded.purchases > 0);
+  const settingsLink = configure ? (
+    <Link className="btn" href="/settings/gst-hst">
+      <Settings size={16} aria-hidden /> GST/HST settings
+    </Link>
+  ) : null;
+
+  return (
+    <>
+      <PageHeader
+        title="GST/HST reports"
+        subtitle="Sales tax and input tax credits recorded in the app, by reporting period. Your returns are prepared and filed in other software."
+        actions={
+          <>
+            {periods.length ? (
+              <a className="btn" href="/api/export/gst-hst-summary">
+                <Download size={16} aria-hidden /> Summary CSV
+              </a>
+            ) : null}
+            {settingsLink}
+          </>
+        }
+      />
+      {periods.length === 0 || !current ? (
+        <EmptyState title="No reporting periods yet" action={settingsLink ?? undefined}>
+          Reporting periods are generated in GST/HST settings from your filing frequency.
+        </EmptyState>
+      ) : (
+        <>
+          <div className="grid grid-4">
+            <Stat
+              label="GST/HST charged"
+              value={formatCents(current.recorded.salesTax)}
+              note={`${periodLabel(current.start_date, current.end_date)} · on ${formatCents(current.recorded.salesBase)} of sales`}
+              href={`/gst-hst/${current.id}?tab=sales`}
+            />
+            <Stat
+              label="Input tax credits"
+              value={formatCents(current.recorded.itc)}
+              note={`${periodLabel(current.start_date, current.end_date)} · supplier invoices`}
+              href={`/gst-hst/${current.id}?tab=purchases`}
+            />
+            <Stat
+              label="Net recorded"
+              value={formatCents(Math.abs(current.recorded.salesTax - current.recorded.itc))}
+              note={`${current.recorded.salesTax - current.recorded.itc < 0 ? "Credits exceed tax" : "Tax less credits"} · ${periodLabel(current.start_date, current.end_date)}`}
+            />
+            <Stat
+              label="Next due date"
+              value={nextDue ? formatDate(nextDue.filing_due_date) : "None"}
+              note={
+                nextDue
+                  ? `Reminder · for ${periodLabel(nextDue.start_date, nextDue.end_date)}`
+                  : "No upcoming periods"
+              }
+              href={nextDue ? `/gst-hst/${nextDue.id}` : undefined}
+            />
+          </div>
+
+          <Notice tone="info" title="Return preparation is turned off">
+            These figures come only from invoices, credit notes, advances and supplier invoices recorded in
+            the app. Use them to check the return you prepare in QuickBooks Online or other software; amounts
+            recorded only there are not included. Turn preparation on in GST/HST settings to use the worksheet
+            here.
+          </Notice>
+
+          {plotted.length >= 2 && anyActivity ? (
+            <section className="card" aria-label="Tax charged and credits recorded by period">
+              <TaxChart
+                title={`GST/HST charged and input tax credits, last ${plotted.length} periods`}
+                openLabel="Open the period."
+                recorded
+                points={plotted.map((p) => ({
+                  id: p.id,
+                  label: periodLabel(p.start_date, p.end_date),
+                  charged: p.recorded.salesTax,
+                  credits: p.recorded.itc,
+                }))}
+              />
+            </section>
+          ) : null}
+
+          <section className="card flush" aria-labelledby="periods-h">
+            <div className="card-header">
+              <h2 id="periods-h">Reporting periods</h2>
+              <span className="meta">Newest first · recorded in the app</span>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Period</th>
+                    <th scope="col" className="num">
+                      Sales before tax
+                    </th>
+                    <th scope="col" className="num">
+                      GST/HST charged
+                    </th>
+                    <th scope="col" className="num">
+                      Input tax credits
+                    </th>
+                    <th scope="col" className="num">
+                      Net
+                    </th>
+                    <th scope="col">Due</th>
+                    <th scope="col">Keep records until</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {periods.map((p) => (
+                    <tr key={p.id}>
+                      <td className="nowrap">
+                        <Link href={`/gst-hst/${p.id}`}>{periodLabel(p.start_date, p.end_date)}</Link>
+                        <div className="meta">
+                          {periodRange(p.start_date, p.end_date)}
+                          {p.status === "locked" ? " · approved earlier in the app" : ""}
+                        </div>
+                      </td>
+                      <td className="num">{formatCents(p.recorded.salesBase)}</td>
+                      <td className="num">{formatCents(p.recorded.salesTax)}</td>
+                      <td className="num">{formatCents(p.recorded.itc)}</td>
+                      <td className="num">{formatCents(p.recorded.salesTax - p.recorded.itc)}</td>
                       <td className="nowrap">
                         {formatDate(p.filing_due_date)}
                         <div className="meta">

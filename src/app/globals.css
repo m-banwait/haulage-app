@@ -2077,3 +2077,27 @@ details.disclosure[open] > summary {
     width: 88px;
   }
 }
+
+/* ---------- GST/HST return preparation choice, drivers by day ---------- */
+.choice-list {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 12px;
+}
+.meta.block {
+  display: block;
+  margin-top: 2px;
+}
+.card.flush > .card-body {
+  padding: 16px 20px;
+}
+.card.flush > .card-body + .table-wrap,
+.card.flush > .card-body + .empty {
+  border-top: 1px solid var(--divider);
+}
+.card.flush > .table-wrap + .card-body,
+.card.flush > .empty + .card-body {
+  border-top: 1px solid var(--divider);
+}

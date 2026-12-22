@@ -39,8 +39,26 @@ are reversible defaults. Tell me if any should change.
   assignment.
 - Truck assignments and unit numbers are dated. The start date is included and the end date is not.
   A truck can be unassigned between jobs.
-- If a truck had two drivers that day, the ticket needs a start time, or the person entering it picks
-  the shift.
+- **Any driver on any company truck.** A company truck's default driver is optional and only a
+  suggestion. A driver can be set on a truck for single days or a run of up to 31 days, without
+  changing the default. Each ticket on a company truck records its own driver, and where the choice
+  came from: the truck's default, the driver for the day, or chosen on the ticket. The suggestion
+  order is the driver for the day, then the default in force at the start time. A day row is never
+  deleted: replacing or removing one keeps who did it and why.
+- One driver can be default on one truck and set for the day on another; the app does not stop
+  this, because a ticket can always name who actually drove.
+- If the driver for the day or the default changed after a ticket was saved, approval is blocked
+  until someone edits the ticket and confirms who drove. A driver chosen on the ticket itself is
+  never second-guessed.
+- If a company truck's default changed during the service date and no driver is set for the day,
+  the ticket needs a start time or a chosen driver. On a brokered truck it still needs a start time
+  or the shift.
+- The default driver of a company truck can change or end even after tickets were approved,
+  because those tickets keep the driver recorded on them. A broker assignment still cannot be cut
+  short over approved work, because the broker is the payee of every ticket on that truck.
+- Setting drivers by day is open to Administrators and to anyone who enters tickets. Changing the
+  default driver stays with Administrators. A driver who is still set on a truck for today or a
+  later day cannot be archived until those days are removed.
 - **Possible duplicates** are tickets with the same ticket number from the same issuer, or the same
   truck, service date, customer and job. Tickets split from the same paper sheet are not compared
   with each other. A reviewer must record a reason before approving a flagged ticket.
@@ -271,6 +289,16 @@ These are pilot defaults from the workplan. All can be changed later.
   This is a reminder only. The app deletes nothing.
 - **Analysis filters** (customer, truck, job, driver or broker) change only what is shown. The
   return, the files and the approval always use the whole company.
+- **Return preparation on or off.** Settings → GST/HST has one switch per company. "Prepare returns
+  in this app" (the default) keeps everything above. "File with other software" is for companies
+  that prepare and file in QuickBooks Online or elsewhere: the app keeps charging and recording
+  HST, and keeps the sales and input tax credit registers, period totals, due dates, the chart and
+  the CSV downloads. It hides the worksheet, outside entries, exceptions, approval, the accountant
+  package and filing records, and the database refuses new ones. Approved and filed versions made
+  before the switch are kept unchanged and stay downloadable. The switch can be turned back at any
+  time; nothing is lost either way.
+- The reports-only figures are what is recorded in the app (tax charged less input tax credits),
+  not a return. They leave out anything recorded only in the other software, and the screen says so.
 
 ## Design
 

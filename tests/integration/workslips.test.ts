@@ -65,11 +65,11 @@ describe("approval copies exactly one payee (F03, FL02)", async () => {
     ).rejects.toThrow();
   });
 
-  it("blocks approval when the truck's assignment changed after the ticket was saved", async () => {
+  it("blocks approval when the truck's default driver changed after a ticket relying on it was saved", async () => {
     const ws = await submitted(ctx, ticket(f, f.own08, "2026-04-10"));
     await addAssignment(ctx, f.own08, { driver_id: f.driverA, start_date: "2026-04-01" });
     await expect(approveWorkslip(ctx, ws.id, { revision: ws.revision })).rejects.toThrow(
-      /assignment changed/i,
+      /driver for that day changed after this ticket was saved \(saved: Blair Example; now: Alex Example\)/i,
     );
     // Saving the ticket again picks up the new payee; then it can be approved.
     const cur = await getWorkslip(ctx, ws.id);
@@ -118,9 +118,22 @@ describe("shifts on one truck in a day (FL02)", async () => {
   // Driver B takes truck 07 at noon on May 20.
   await addAssignment(ctx, f.own07, { driver_id: f.driverB, start_date: "2026-05-20", start_time: "12:00" });
 
-  it("needs a start time or a chosen shift", async () => {
+  it("needs a start time or a chosen driver", async () => {
     const ws = await submitted(ctx, ticket(f, f.own07, "2026-05-20"));
     expect(ws.current.assignment_id).toBeNull();
+    expect(ws.current.driver_id).toBeNull();
+    await expect(approveWorkslip(ctx, ws.id, { revision: ws.revision })).rejects.toThrow(
+      /start time or choose the driver for this ticket/i,
+    );
+  });
+
+  it("a brokered truck with two shifts in a day still needs a start time or a chosen shift", async () => {
+    await addAssignment(ctx, f.north07, {
+      start_date: "2026-05-21",
+      start_time: "12:00",
+      notes: "Split shift",
+    });
+    const ws = await submitted(ctx, ticket(f, f.north07, "2026-05-21"));
     await expect(approveWorkslip(ctx, ws.id, { revision: ws.revision })).rejects.toThrow(
       /start time or choose the shift/i,
     );

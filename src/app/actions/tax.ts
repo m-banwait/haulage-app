@@ -5,6 +5,7 @@ import {
   addTaxRateVersion,
   generatePeriods,
   updatePeriodDueDates,
+  updateReturnMode,
   updateTaxProfile,
 } from "@/domain/tax";
 import { act, formObject, requestKeyOf, type ActionResult } from "@/server/action";
@@ -13,6 +14,20 @@ export async function updateTaxProfileAction(fd: FormData): Promise<ActionResult
   return act(async (ctx) => {
     await updateTaxProfile(ctx, formObject(fd));
     return { ok: true, message: "GST/HST settings saved." };
+  });
+}
+
+export async function updateReturnModeAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const r = await updateReturnMode(ctx, formObject(fd));
+    return {
+      ok: true,
+      message: !r.changed
+        ? "Nothing changed."
+        : r.mode === "app"
+          ? "Return preparation is on. GST/HST returns now has the worksheet, approval and filing records."
+          : "Return preparation is off. GST/HST now shows sales tax and input tax credits by period, for checking the return you prepare in other software.",
+    };
   });
 }
 

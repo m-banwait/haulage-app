@@ -95,6 +95,13 @@ const CONSTRAINT_MESSAGES: Record<string, { message: string; field?: string }> =
     message: "A name written on the paper can only be recorded for brokered work.",
     field: "paper_driver_name",
   },
+  truck_day_driver_one_uq: {
+    message: "This truck already has a driver for that day. Remove it first or choose another day.",
+    field: "work_date",
+  },
+  workslip_approval_brokered_has_assignment: {
+    message: "Brokered work needs the broker's truck assignment for the service date.",
+  },
   workslip_approval_exactly_one_payee: {
     message:
       "Approval needs exactly one payee: one driver for drivered work, or one broker for brokered work.",

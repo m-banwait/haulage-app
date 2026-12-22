@@ -4,7 +4,7 @@ import { db, sql, type Db } from "@/lib/db";
 import { LINE_KEYS, LINE_LABEL, OUTSIDE_KIND } from "@/lib/gstReturn";
 import { formatCents } from "@/lib/money";
 import type { Ctx } from "@/server/context";
-import { notFound } from "@/server/errors";
+import { notFound, validation } from "@/server/errors";
 import { readStoredFile } from "@/server/storage";
 import { dollars, renderReturnSummaryPdf } from "@/server/taxReturnDocuments";
 import { unzip, zip, type ZipEntry } from "@/server/zip";
@@ -18,6 +18,7 @@ import {
   outsideEntries,
   purchaseRows,
   requireReturnView,
+  RETURNS_OFF,
   salesRows,
   type EvidenceItem,
   type ReturnVersion,
@@ -393,6 +394,7 @@ export async function returnDocument(
     const bytes = await buildPackage(tx, ctx, w, version, pdf, csv, version.evidence);
     return { bytes, filename: `${name}-accountant-package.zip`, contentType, fixed: false };
   }
+  if (w.profile.return_mode !== "app") throw validation(RETURNS_OFF);
   const { pdf, csv } = await renderFiles(tx, ctx, w, {
     preview: true,
     version: null,

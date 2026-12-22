@@ -59,12 +59,21 @@ describe("unit numbers and fleets (FL01–FL03)", async () => {
     expect((await getTruck(ctx, f.own08)).unit_number).toBe("108");
   });
 
-  it("an assignment cannot be cut short before approved work it covers", async () => {
+  it("a broker assignment cannot be cut short before approved work it covers", async () => {
+    const ws = await submitted(ctx, ticket(f, f.north07, "2026-06-15"));
+    await approveWorkslip(ctx, ws.id, { revision: ws.revision });
+    await expect(addAssignment(ctx, f.north07, { start_date: "2026-06-01" })).rejects.toThrow(
+      /Approved tickets after this start/,
+    );
+  });
+
+  it("a company truck's default driver can change over approved work, which keeps its driver", async () => {
     const ws = await submitted(ctx, ticket(f, f.own07, "2026-06-15"));
     await approveWorkslip(ctx, ws.id, { revision: ws.revision });
-    await expect(
-      addAssignment(ctx, f.own07, { driver_id: f.driverB, start_date: "2026-06-01" }),
-    ).rejects.toThrow();
+    await addAssignment(ctx, f.own07, { driver_id: f.driverB, start_date: "2026-06-01" });
+    const after = await getWorkslip(ctx, ws.id);
+    expect(after.approval?.payee_name).toBe("Alex Example");
+    expect(after.approval?.driver_source).toBe("default");
   });
 
   it("archiving keeps history searchable and a reactivated truck can work again", async () => {

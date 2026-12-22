@@ -6,7 +6,7 @@ import type { Ctx } from "./context";
 
 /** Pick lists for the workslip form, all from the active company. */
 export async function loadWorkslipLists(ctx: Ctx, serviceDate: string) {
-  const [customers, jobs, sites, materials, units, issuers, trucks] = await Promise.all([
+  const [customers, jobs, sites, materials, units, issuers, trucks, drivers] = await Promise.all([
     listCustomers(ctx),
     listJobs(ctx),
     listSites(ctx),
@@ -17,6 +17,9 @@ export async function loadWorkslipLists(ctx: Ctx, serviceDate: string) {
       WHERE r.company_id = ${ctx.companyId} AND r.ticket_issuer IS NOT NULL
       ORDER BY r.ticket_issuer LIMIT 100`),
     listTruckOptions(ctx, serviceDate),
+    db().many<{ id: string; display_name: string; status: string }>(sql`
+      SELECT id, display_name, status FROM driver WHERE company_id = ${ctx.companyId}
+      ORDER BY status = 'active' DESC, display_name`),
   ]);
   return {
     lists: {
@@ -33,6 +36,7 @@ export async function loadWorkslipLists(ctx: Ctx, serviceDate: string) {
       materials: materials.map((m) => ({ id: m.id, name: m.name })),
       units: units.map((u) => ({ id: u.id, code: u.code, label: u.label, kind: u.kind })),
       issuers: issuers.map((i) => i.ticket_issuer),
+      drivers: drivers.map((d) => ({ id: d.id, name: d.display_name, active: d.status === "active" })),
     },
     trucks: trucks.map((t) => ({
       truck_id: t.truck_id,

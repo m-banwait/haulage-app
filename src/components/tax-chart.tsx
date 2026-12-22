@@ -4,7 +4,8 @@ import { formatCents } from "@/lib/money";
  * UI05 · GST/HST charged (line 105) and credits claimed (line 108) per reporting period. Two
  * lines on one CAD axis; the second series has square markers so it never relies on colour. Each
  * period is one focusable link whose hover and focus show the same tooltip. The periods table on
- * the same page lists every plotted value (the chart's table view).
+ * the same page lists every plotted value (the chart's table view). With `recorded`, the series
+ * are the amounts recorded in the app (return preparation off), so return line numbers are left out.
  */
 
 export interface TaxChartPoint {
@@ -45,7 +46,20 @@ function axisMoney(cents: number): string {
   return `${sign}$${new Intl.NumberFormat("en-CA", { maximumFractionDigits: 0 }).format(a)}`;
 }
 
-export function TaxChart({ points, title }: { points: TaxChartPoint[]; title: string }) {
+export function TaxChart({
+  points,
+  title,
+  openLabel = "Open the return.",
+  recorded = false,
+}: {
+  points: TaxChartPoint[];
+  title: string;
+  openLabel?: string;
+  recorded?: boolean;
+}) {
+  const chargedKey = recorded ? "GST/HST charged" : "GST/HST charged (line 105)";
+  const creditsKey = recorded ? "Input tax credits" : "Credits claimed (line 108)";
+  const creditsName = recorded ? "input tax credits" : "credits claimed";
   const values = points.flatMap((p) => [p.charged, p.credits]);
   const t = ticks(Math.min(0, ...values), Math.max(0, ...values));
   const lo = t[0]!;
@@ -74,14 +88,14 @@ export function TaxChart({ points, title }: { points: TaxChartPoint[]; title: st
               <line x1="1" y1="5" x2="21" y2="5" className="viz-line-1" />
               <circle cx="11" cy="5" r="4" className="viz-dot-1" />
             </svg>
-            GST/HST charged (line 105)
+            {chargedKey}
           </span>
           <span className="viz-key">
             <svg width="22" height="10" viewBox="0 0 22 10">
               <line x1="1" y1="5" x2="21" y2="5" className="viz-line-2" />
               <rect x="7" y="1" width="8" height="8" rx="1.5" className="viz-dot-2" />
             </svg>
-            Credits claimed (line 108)
+            {creditsKey}
           </span>
         </span>
       </figcaption>
@@ -147,7 +161,7 @@ export function TaxChart({ points, title }: { points: TaxChartPoint[]; title: st
                 key={p.id}
                 href={`/gst-hst/${p.id}`}
                 className="viz-hit"
-                aria-label={`${p.label}: GST/HST charged ${formatCents(p.charged)}, credits claimed ${formatCents(p.credits)}, net tax ${formatCents(net)}. Open the return.`}
+                aria-label={`${p.label}: GST/HST charged ${formatCents(p.charged)}, ${creditsName} ${formatCents(p.credits)}, net tax ${formatCents(net)}. ${openLabel}`}
               >
                 <rect x={M.left + band * i} y={M.top} width={band} height={PH} className="viz-band" />
                 <g className="viz-tip">

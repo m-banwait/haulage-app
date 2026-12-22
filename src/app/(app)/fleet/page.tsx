@@ -208,10 +208,22 @@ export default async function FleetPage({ searchParams }: { searchParams: Search
                       <Dash value={t.vehicle} />
                     </td>
                     <td>
-                      {t.current_payee_name ? (
-                        <PayeeLabel type={t.assignment_type} name={t.current_payee_name} />
+                      {t.today_driver_name ? (
+                        <>
+                          <PayeeLabel type="drivered" name={t.today_driver_name} />
+                          <div className="meta">
+                            Today{t.current_payee_name ? ` · default ${t.current_payee_name}` : ""}
+                          </div>
+                        </>
+                      ) : t.current_payee_name ? (
+                        <>
+                          <PayeeLabel type={t.assignment_type} name={t.current_payee_name} />
+                          {t.ownership === "own" ? <div className="meta">Default driver</div> : null}
+                        </>
                       ) : (
-                        <span className="muted">Unassigned</span>
+                        <span className="muted">
+                          {t.ownership === "own" ? "No default driver" : "Unassigned"}
+                        </span>
                       )}
                     </td>
                     <td>

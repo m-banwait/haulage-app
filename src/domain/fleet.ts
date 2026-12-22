@@ -1,9 +1,9 @@
 import { z } from "zod";
-import { addDays, todayIn, zonedToInstant } from "@/lib/dates";
+import { addDays, compareDates, formatDate, todayIn, zonedToInstant } from "@/lib/dates";
 import { db, sql, withTx, type Db } from "@/lib/db";
 import { audit } from "@/server/audit";
-import { requirePermission, type Ctx } from "@/server/context";
-import { conflict, notFound, validation } from "@/server/errors";
+import { can, requirePermission, type Ctx } from "@/server/context";
+import { conflict, forbidden, notFound, validation } from "@/server/errors";
 import { onceForRequest } from "@/server/idempotency";
 import {
   enumField,
@@ -15,6 +15,7 @@ import {
   parseInput,
   reqDate,
   reqText,
+  reqUuid,
   revisionField,
 } from "@/server/validation";
 import { isUuid, likePattern, lockRow, updateWithRevision } from "./common";
@@ -34,6 +35,9 @@ export interface TruckListRow {
   assignment_type: "drivered" | "brokered" | null;
   current_driver_id: string | null;
   current_payee_name: string | null;
+  /** Company trucks: a different driver set for today, if any. */
+  today_driver_id: string | null;
+  today_driver_name: string | null;
   last_work_date: string | null;
 }
 
@@ -62,12 +66,17 @@ export async function listTrucks(
       SELECT a.truck_id, a.assignment_type, a.driver_id, coalesce(d.display_name, b.display_name) AS payee_name
       FROM truck_assignment a LEFT JOIN driver d ON d.id = a.driver_id LEFT JOIN broker b ON b.id = a.broker_id
       WHERE a.company_id = ${ctx.companyId} AND a.valid_during @> now()
+    ), day AS (
+      SELECT x.truck_id, x.driver_id, d.display_name AS driver_name
+      FROM truck_day_driver x JOIN driver d ON d.id = x.driver_id
+      WHERE x.company_id = ${ctx.companyId} AND x.work_date = ${today}::date AND x.removed_at IS NULL
     )
     SELECT t.id, t.ownership, t.broker_id, b.display_name AS broker_name, nums.unit_number,
       (SELECT string_agg(o.unit_number, ', ' ORDER BY o.valid_from) FROM truck_unit_number o
         WHERE o.truck_id = t.id AND o.unit_number <> nums.unit_number) AS previous_numbers,
       t.plate, nullif(concat_ws(' ', t.year::text, t.make, t.model), '') AS vehicle, t.status,
       cur.assignment_type, cur.driver_id AS current_driver_id, cur.payee_name AS current_payee_name,
+      day.driver_id AS today_driver_id, day.driver_name AS today_driver_name,
       (SELECT max(r.service_date) FROM workslip w JOIN workslip_revision r
          ON r.workslip_id = w.id AND r.revision_no = w.current_revision_no
         WHERE w.company_id = t.company_id AND r.truck_id = t.id AND w.status <> 'rejected') AS last_work_date
@@ -75,17 +84,18 @@ export async function listTrucks(
     LEFT JOIN nums ON nums.truck_id = t.id
     LEFT JOIN broker b ON b.id = t.broker_id
     LEFT JOIN cur ON cur.truck_id = t.id
+    LEFT JOIN day ON day.truck_id = t.id
     WHERE t.company_id = ${ctx.companyId}
       ${filters.view === "own" ? sql`AND t.ownership = 'own'` : filters.view === "brokered" ? sql`AND t.ownership = 'brokered'` : sql.empty}
       ${status !== "all" ? sql`AND t.status = ${status}` : sql.empty}
       ${filters.brokerId && isUuid(filters.brokerId) ? sql`AND t.broker_id = ${filters.brokerId}` : sql.empty}
-      ${filters.driverId && isUuid(filters.driverId) ? sql`AND cur.driver_id = ${filters.driverId}` : sql.empty}
+      ${filters.driverId && isUuid(filters.driverId) ? sql`AND (cur.driver_id = ${filters.driverId} OR day.driver_id = ${filters.driverId})` : sql.empty}
       ${
         pattern
           ? sql`AND (EXISTS (SELECT 1 FROM truck_unit_number s WHERE s.truck_id = t.id
                    AND (s.unit_key = normalize_unit_key(${filters.q}) OR s.unit_number ILIKE ${pattern}))
               OR t.plate ILIKE ${pattern} OR t.make ILIKE ${pattern} OR t.model ILIKE ${pattern} OR t.vin ILIKE ${pattern}
-              OR b.display_name ILIKE ${pattern} OR cur.payee_name ILIKE ${pattern})`
+              OR b.display_name ILIKE ${pattern} OR cur.payee_name ILIKE ${pattern} OR day.driver_name ILIKE ${pattern})`
           : sql.empty
       }
     ORDER BY t.ownership, b.display_name NULLS FIRST,
@@ -343,13 +353,16 @@ export async function renumberTruck(ctx: Ctx, id: string, input: Record<string, 
   });
 }
 
-/** Approved work after an instant that would lose its assignment. */
+/**
+ * Approved brokered work after an instant that would lose its broker assignment. A company
+ * truck's default driver can change at any time: each approved ticket keeps the driver it names.
+ */
 async function approvedWorkAfter(tx: Db, assignmentId: string, instantIso: string, timezone: string) {
   return tx.many<{ number: string; service_date: string }>(sql`
     SELECT w.number, ap.service_date FROM workslip_approval ap
     JOIN workslip w ON w.id = ap.workslip_id
     JOIN workslip_revision r ON r.id = ap.revision_id
-    WHERE ap.assignment_id = ${assignmentId} AND ap.superseded_at IS NULL
+    WHERE ap.assignment_id = ${assignmentId} AND ap.superseded_at IS NULL AND ap.assignment_type = 'brokered'
       AND ((ap.service_date + coalesce(r.start_time, time '00:00')) AT TIME ZONE ${timezone}) >= ${instantIso}::timestamptz
     ORDER BY ap.service_date LIMIT 5`);
 }
@@ -635,6 +648,178 @@ export async function endAssignment(ctx: Ctx, assignmentId: string, input: Recor
       reason: data.reason,
       details: { assignment_id: a.id, end: end.toISOString() },
     });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Drivers by day (company trucks). Any active driver can be put on a company truck for a day;
+// tickets that day suggest that driver instead of the truck's default. Each ticket can still name
+// someone else. Removing or replacing one is recorded, never deleted.
+// ---------------------------------------------------------------------------
+export interface DayDriverRow {
+  id: string;
+  work_date: string;
+  driver_id: string;
+  driver_name: string;
+  note: string | null;
+  created_by_name: string | null;
+  created_at: string;
+}
+
+/** Office staff who enter tickets, and fleet managers, can set the driver for a day. */
+export function canSetDayDrivers(ctx: Ctx): boolean {
+  return can(ctx, "fleet.manage") || can(ctx, "workslip.enter");
+}
+
+export const MAX_DAY_DRIVER_DAYS = 31;
+
+export async function listDayDrivers(
+  ctx: Ctx,
+  truckId: string,
+  opts: { from?: string } = {},
+  tx: Db = db(),
+): Promise<DayDriverRow[]> {
+  const from = opts.from ?? addDays(todayIn(ctx.timezone), -30);
+  return tx.many<DayDriverRow>(sql`
+    SELECT x.id, x.work_date, x.driver_id, d.display_name AS driver_name, x.note, u.name AS created_by_name, x.created_at
+    FROM truck_day_driver x JOIN driver d ON d.id = x.driver_id LEFT JOIN auth_user u ON u.id = x.created_by
+    WHERE x.company_id = ${ctx.companyId} AND x.truck_id = ${truckId} AND x.removed_at IS NULL
+      AND x.work_date >= ${from}::date
+    ORDER BY x.work_date`);
+}
+
+const dayDriverSchema = z.object({
+  driver_id: reqUuid("Choose the driver."),
+  from_date: reqDate("Enter the day."),
+  to_date: optDate,
+  note: optText(300),
+});
+
+/** Puts one driver on a company truck for a day or a run of days (up to 31). */
+export async function setDayDrivers(
+  ctx: Ctx,
+  truckId: string,
+  input: Record<string, unknown>,
+  requestKey?: string | null,
+) {
+  if (!canSetDayDrivers(ctx)) throw forbidden("You cannot change who drives a truck.");
+  const data = parseInput(dayDriverSchema, input);
+  const to = data.to_date ?? data.from_date;
+  if (compareDates(to, data.from_date) < 0) {
+    throw validation("The last day must be on or after the first day.", { to_date: "Choose a later day." });
+  }
+  const days: string[] = [];
+  for (let d = data.from_date; compareDates(d, to) <= 0; d = addDays(d, 1)) days.push(d);
+  if (days.length > MAX_DAY_DRIVER_DAYS) {
+    throw validation(`Set at most ${MAX_DAY_DRIVER_DAYS} days at a time.`, {
+      to_date: `At most ${MAX_DAY_DRIVER_DAYS} days.`,
+    });
+  }
+  return withTx(async (tx) => {
+    const truck = await lockRow<{ ownership: string; status: string; revision: number }>(
+      tx,
+      "truck",
+      ctx,
+      truckId,
+    );
+    return onceForRequest(
+      tx,
+      {
+        scope: ctx.companyId,
+        operation: "truck.day_driver.set",
+        requestKey,
+        body: { truckId, ...data },
+        actor: ctx.userId,
+      },
+      async () => {
+        if (truck.ownership !== "own") {
+          throw validation(
+            "A brokered truck's work belongs to its broker. Drivers are set only on company trucks.",
+          );
+        }
+        const driver = await tx.maybeOne<{ display_name: string; status: string }>(sql`
+          SELECT display_name, status FROM driver WHERE id = ${data.driver_id} AND company_id = ${ctx.companyId}`);
+        if (!driver || driver.status !== "active") {
+          throw validation("Choose an active driver.", { driver_id: "Choose an active driver." });
+        }
+        const inService = await tx.many<{ d: string }>(sql`
+          SELECT g.d::date::text AS d FROM generate_series(${data.from_date}::date, ${to}::date, interval '1 day') g(d)
+          WHERE EXISTS (SELECT 1 FROM truck_unit_number n WHERE n.truck_id = ${truckId}
+                          AND daterange(n.valid_from, n.valid_to) @> g.d::date)`);
+        const ok = new Set(inService.map((r) => r.d));
+        const out = days.filter((d) => !ok.has(d));
+        if (out.length) {
+          throw validation(
+            `The truck was not in service on ${out.slice(0, 3).map(formatDate).join(", ")}${out.length > 3 ? " and other days" : ""}.`,
+            { from_date: "Choose days the truck was in service." },
+          );
+        }
+        let added = 0;
+        let replaced = 0;
+        let unchanged = 0;
+        for (const day of days) {
+          const existing = await tx.maybeOne<{ id: string; driver_id: string }>(sql`
+            SELECT id, driver_id FROM truck_day_driver
+            WHERE truck_id = ${truckId} AND work_date = ${day}::date AND removed_at IS NULL FOR UPDATE`);
+          if (existing?.driver_id === data.driver_id) {
+            unchanged++;
+            continue;
+          }
+          if (existing) {
+            await tx.exec(sql`
+              UPDATE truck_day_driver SET removed_by = ${ctx.userId}, removed_at = now(),
+                remove_reason = ${`Replaced by ${driver.display_name}`}
+              WHERE id = ${existing.id}`);
+            replaced++;
+          }
+          await tx.exec(sql`
+            INSERT INTO truck_day_driver (company_id, truck_id, work_date, driver_id, note, created_by)
+            VALUES (${ctx.companyId}, ${truckId}, ${day}::date, ${data.driver_id}, ${data.note}, ${ctx.userId})`);
+          added++;
+        }
+        await audit(tx, {
+          companyId: ctx.companyId,
+          actorUserId: ctx.userId,
+          operation: "truck.day_driver.set",
+          entityType: "truck",
+          entityId: truckId,
+          details: { driver_id: data.driver_id, from: data.from_date, to, added, replaced, unchanged },
+        });
+        return { added, replaced, unchanged, driverName: driver.display_name, days: days.length };
+      },
+    );
+  });
+}
+
+export async function removeDayDriver(ctx: Ctx, id: string, input: Record<string, unknown>) {
+  if (!canSetDayDrivers(ctx)) throw forbidden("You cannot change who drives a truck.");
+  const data = parseInput(z.object({ reason: optText(300) }), input);
+  if (!isUuid(id)) throw notFound("Driver for the day");
+  return withTx(async (tx) => {
+    const row = await tx.maybeOne<{
+      truck_id: string;
+      work_date: string;
+      removed_at: Date | null;
+      driver_name: string;
+    }>(sql`
+      SELECT x.truck_id, x.work_date, x.removed_at, d.display_name AS driver_name
+      FROM truck_day_driver x JOIN driver d ON d.id = x.driver_id
+      WHERE x.id = ${id} AND x.company_id = ${ctx.companyId} FOR UPDATE OF x`);
+    if (!row) throw notFound("Driver for the day");
+    if (row.removed_at) throw conflict("This driver was already removed from that day. Reload the page.");
+    await tx.exec(sql`
+      UPDATE truck_day_driver SET removed_by = ${ctx.userId}, removed_at = now(), remove_reason = ${data.reason}
+      WHERE id = ${id}`);
+    await audit(tx, {
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      operation: "truck.day_driver.remove",
+      entityType: "truck",
+      entityId: row.truck_id,
+      reason: data.reason,
+      details: { day_driver_id: id, work_date: row.work_date },
+    });
+    return { truckId: row.truck_id, driverName: row.driver_name, workDate: row.work_date };
   });
 }
 

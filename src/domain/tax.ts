@@ -45,9 +45,18 @@ export interface TaxProfile {
   reviewer_user_id: string | null;
   reviewer_name: string | null;
   retention_years: number;
+  /** 'app': returns are prepared, approved and recorded here. 'external': reporting only. */
+  return_mode: ReturnMode;
   revision: number;
   updated_at: string;
 }
+
+export type ReturnMode = "app" | "external";
+
+export const RETURN_MODE_LABEL: Record<ReturnMode, string> = {
+  app: "Prepare returns in this app",
+  external: "File with other software (QuickBooks Online or similar)",
+};
 
 export async function getTaxProfile(ctx: Ctx, tx: Db = db()): Promise<TaxProfile> {
   requirePermission(ctx, "tax.configure");
@@ -142,6 +151,44 @@ export async function updateTaxProfile(ctx: Ctx, input: Record<string, unknown>)
       revision: before.revision + 1,
       details: diff(before as unknown as Record<string, unknown>, fields),
     });
+  });
+}
+
+/**
+ * Turn GST/HST return preparation on or off. Off keeps the sales tax and input tax credit
+ * registers and reports; the worksheet, approval, filing and payment records are hidden and
+ * refused (also by the database). Periods already locked stay locked.
+ */
+export async function updateReturnMode(ctx: Ctx, input: Record<string, unknown>) {
+  requirePermission(ctx, "tax.configure");
+  const data = parseInput(
+    z.object({
+      return_mode: enumField(["app", "external"] as const, "Choose where GST/HST returns are prepared."),
+      revision: revisionField,
+    }),
+    input,
+  );
+  return withTx(async (tx) => {
+    const before = await tx.maybeOne<{ return_mode: ReturnMode; revision: number }>(sql`
+      SELECT return_mode, revision FROM company_tax_profile WHERE company_id = ${ctx.companyId} FOR UPDATE`);
+    if (!before) throw notFound("GST/HST settings");
+    if (before.revision !== data.revision)
+      throw conflict("Someone else changed the GST/HST settings. Reload to see their changes.");
+    if (before.return_mode === data.return_mode) return { changed: false, mode: data.return_mode };
+    await tx.exec(sql`
+      UPDATE company_tax_profile SET return_mode = ${data.return_mode}, revision = revision + 1,
+        updated_at = now(), updated_by = ${ctx.userId}
+      WHERE company_id = ${ctx.companyId}`);
+    await audit(tx, {
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      operation: "tax_profile.return_mode",
+      entityType: "company_tax_profile",
+      entityId: ctx.companyId,
+      revision: before.revision + 1,
+      details: { from: before.return_mode, to: data.return_mode },
+    });
+    return { changed: true, mode: data.return_mode };
   });
 }
 
@@ -468,7 +515,7 @@ export async function setupIssues(ctx: Ctx, tx: Db = db()): Promise<SetupIssue[]
       message: "The fiscal year-end is missing.",
       href: "/settings/gst-hst",
     });
-  if (!p.reviewer_user_id)
+  if (!p.reviewer_user_id && p.return_mode === "app")
     issues.push({
       area: "GST/HST",
       severity: "warning",
@@ -546,14 +593,15 @@ export async function setupIssues(ctx: Ctx, tx: Db = db()): Promise<SetupIssue[]
   }
   const unassigned = await tx.many<{ id: string; unit_number: string | null }>(sql`
     SELECT t.id, (SELECT unit_number FROM truck_unit_number n WHERE n.truck_id = t.id AND n.valid_to IS NULL LIMIT 1) AS unit_number
-    FROM truck t WHERE t.company_id = ${ctx.companyId} AND t.status = 'active'
+    FROM truck t WHERE t.company_id = ${ctx.companyId} AND t.status = 'active' AND t.ownership = 'brokered'
       AND NOT EXISTS (SELECT 1 FROM truck_assignment a WHERE a.truck_id = t.id AND a.valid_during @> now())
     ORDER BY 2`);
+  // Company trucks need no default driver: each ticket names who drove.
   for (const t of unassigned) {
     issues.push({
       area: "Fleet",
       severity: "warning",
-      message: `Truck ${t.unit_number ?? "?"} has no current driver or broker.`,
+      message: `Brokered truck ${t.unit_number ?? "?"} has no current broker assignment.`,
       href: `/fleet/${t.id}?tab=assignments`,
     });
   }
