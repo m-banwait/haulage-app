@@ -1,7 +1,8 @@
-# Haulage app — v0.1
+# Haulage app — v0.2
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
-manual workslips (tickets), review and approval. Invoices, receipts and bills arrive in later versions.
+manual workslips (tickets), review and approval, and invoicing with HST, PDFs and credit notes.
+Receipts, driver and broker bills, and the GST/HST return arrive in later versions.
 
 Everything runs on this computer only. Nothing is sent to the internet.
 
@@ -40,9 +41,12 @@ The demo company is **Ridgeline Haulage (Demo) Ltd.** All its people, trucks and
 
 | Email | Password | Can do |
 | --- | --- | --- |
-| admin@demo.test | haulage-demo | Everything, including settings and rates |
-| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates. |
-| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve or see rates. |
+| admin@demo.test | haulage-demo | Everything, including settings, rates and invoices |
+| reviewer@demo.test | haulage-demo | Enter, review and approve tickets. Cannot see rates or invoices. |
+| clerk@demo.test | haulage-demo | Enter tickets and save drafts. Cannot approve, or see rates or invoices. |
+
+The demo company comes with one issued invoice (INV-1001, for Bluewater Paving) and one draft (for
+Stonebridge Aggregates).
 
 ## Everyday commands
 
@@ -103,7 +107,55 @@ Only Administrators can do this. Each company has its own logo.
    main logo is shown on a white panel so it stays readable.
 
 To change the logo, upload a new file with **Replace logo**. To go back to the standard truck mark,
-choose **Remove logo**. Logos are saved with your attachments and included in backups.
+choose **Remove logo**. Logos are saved with your attachments and included in backups. Your logo
+also appears at the top of your invoices and credit notes.
+
+## Invoices
+
+Only the Administrator and Finance roles can see invoices. Find them under **Billing → Invoices**.
+
+### Before your first real invoice
+
+The app checks each of these when you review an invoice, and links to the right page if one is
+missing:
+
+1. **Settings → GST/HST**: your GST/HST number, the date your registration started, and your
+   filing method and frequency. Reporting periods must exist for the invoice date.
+2. **Settings → Rates**: a customer price for each customer, unit and date you bill.
+3. **Settings → Sites**: the province of each site. It defaults to Ontario. Work delivered outside
+   Ontario is held for tax review.
+4. **Settings → Invoicing**: the invoice number to start from (for example, continue after your
+   last paper invoice), your usual payment terms, and a note printed on every invoice.
+5. Optional, on each customer's page: their own payment terms, and their sales tax rule. The rule
+   is "standard HST" unless you change it.
+
+### Make and send an invoice
+
+1. Choose **New invoice**, pick the customer and choose **Start invoice**.
+2. Tick the approved tickets to bill. Filter by date, job, truck, or driver or broker. The running
+   total shows on the right. Choose **Add … to invoice**.
+3. Check the invoice details: invoice date (empty means the day you issue it), terms, the
+   customer's PO or reference, and a note.
+4. Choose **Review and issue**. Fix anything listed in red. Then choose **Issue invoice**. The
+   invoice gets its number, and its amounts and PDF are frozen.
+5. Choose **Download PDF** and send it to the customer yourself, for example by email.
+6. Under **Sent to the customer**, record the date, how you sent it and who to.
+
+### Fix an issued invoice
+
+An issued invoice is never changed. Instead, open it and, under **Correct this invoice**, open
+**Credit … in full**. Enter the reason and choose **Issue credit note**. This creates a credit note
+(CN-…) that cancels the invoice in full, including the tax. If **Start a replacement invoice with
+the same tickets** stays ticked, a new draft with those tickets opens so you can fix it and issue it
+again.
+
+To take a ticket off a draft, choose **Remove** next to it. To throw a draft away, use **Discard this
+draft**. Its tickets become free to bill again.
+
+### Sales tax
+
+**GST/HST → Sales tax register** lists the HST on every invoice and credit note, by reporting period.
+Choose **Export CSV** to give it to your accountant. Filing the return itself arrives in v0.5.
 
 ## Where the data is
 
@@ -154,5 +206,5 @@ to `test-results/screenshots`.
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1 covers, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
+See [STATUS.md](STATUS.md) for what v0.1 and v0.2 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

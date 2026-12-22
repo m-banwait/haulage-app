@@ -77,7 +77,12 @@ export async function GstHstPage({ basePath }: { basePath: "/gst-hst" | "/settin
       <PageHeader
         title="GST/HST"
         crumbs={basePath === "/settings/gst-hst" ? [{ href: "/settings", label: "Settings" }] : undefined}
-        subtitle="Ontario, CAD. Configuration only in this version — tax is not calculated, filed or paid in the app."
+        subtitle="Ontario, CAD. HST is recorded when an invoice is issued. Returns are not filed or paid from the app."
+        actions={
+          <Link className="btn" href="/gst-hst/sales-tax">
+            Sales tax register
+          </Link>
+        }
       />
 
       <div className="grid grid-4">

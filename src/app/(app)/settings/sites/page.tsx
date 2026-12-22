@@ -1,11 +1,26 @@
 import { createSiteAction, updateSiteAction } from "@/app/actions/settings";
-import { ActionButton, ActionForm, SubmitButton, TextAreaField, TextField } from "@/components/forms";
+import {
+  ActionButton,
+  ActionForm,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+  TextField,
+} from "@/components/forms";
 import { Badge, EmptyState, PageHeader } from "@/components/ui";
-import { listSites } from "@/domain/operations";
+import { listSites, SITE_PROVINCES } from "@/domain/operations";
 import { can } from "@/server/context";
 import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Sites" };
+
+const PROVINCE_OPTIONS = SITE_PROVINCES.map((p) => ({ value: p.value, label: p.label }));
+const PROVINCE_HINT =
+  "Decides where the work is supplied for GST/HST. Sites outside Ontario need tax review before invoicing.";
+
+function provinceLabel(code: string) {
+  return SITE_PROVINCES.find((p) => p.value === code)?.label ?? code;
+}
 
 export default async function SitesPage() {
   const ctx = await requireCtx();
@@ -29,6 +44,7 @@ export default async function SitesPage() {
               <summary>
                 {s.name}
                 {s.address ? <span className="meta">· {s.address}</span> : null}
+                {s.province !== "ON" ? <Badge tone="warn">{provinceLabel(s.province)}</Badge> : null}
                 {s.status === "archived" ? <Badge>Archived</Badge> : null}
               </summary>
               <div className="panel-body">
@@ -46,6 +62,14 @@ export default async function SitesPage() {
                       <div className="form-grid">
                         <TextField name="name" label="Name" required defaultValue={s.name} />
                         <TextField name="address" label="Address or directions" defaultValue={s.address} />
+                        <SelectField
+                          name="province"
+                          label="Province"
+                          options={PROVINCE_OPTIONS}
+                          defaultValue={s.province}
+                          allowEmpty={false}
+                          hint={PROVINCE_HINT}
+                        />
                         <TextAreaField
                           name="notes"
                           label="Notes"
@@ -65,6 +89,7 @@ export default async function SitesPage() {
                         revision: s.revision,
                         name: s.name,
                         address: s.address,
+                        province: s.province,
                         notes: s.notes,
                         status: s.status === "active" ? "archived" : "active",
                         _archive: "1",
@@ -90,6 +115,14 @@ export default async function SitesPage() {
             <div className="form-grid">
               <TextField name="name" label="Name" required />
               <TextField name="address" label="Address or directions" />
+              <SelectField
+                name="province"
+                label="Province"
+                options={PROVINCE_OPTIONS}
+                defaultValue="ON"
+                allowEmpty={false}
+                hint={PROVINCE_HINT}
+              />
               <TextAreaField name="notes" label="Notes" className="span-all" rows={2} />
             </div>
             <div className="form-actions">

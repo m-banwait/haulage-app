@@ -1,14 +1,26 @@
 import { Plus } from "lucide-react";
 import Link from "next/link";
 import { setDirectoryStatusAction, updateCustomerAction } from "@/app/actions/directory";
+import { customerTaxRuleAction, customerTermsAction } from "@/app/actions/invoices";
+import { getCustomerBilling, TAX_TREATMENT_LABEL } from "@/domain/billingSettings";
+import { listInvoices } from "@/domain/invoices";
 import { getCustomer } from "@/domain/directory";
 import { listJobs } from "@/domain/operations";
 import { formatRate, listCustomerRates } from "@/domain/rates";
 import { listWorkslips } from "@/domain/workslips";
 import { formatDate } from "@/lib/dates";
+import { formatCents } from "@/lib/money";
 import { formatQuantity } from "@/lib/quantities";
 import { CustomerFields } from "@/components/directory-fields";
-import { ActionButton, ActionForm, SubmitButton } from "@/components/forms";
+import {
+  ActionButton,
+  ActionForm,
+  SelectField,
+  SubmitButton,
+  TextAreaField,
+  TextField,
+} from "@/components/forms";
+import { InvoiceStatusBadge, TERMS_HINT, termsLabel } from "@/components/invoice-parts";
 import { Badge, Dash, Notice, PageHeader, PayeeLabel, StatusBadge } from "@/components/ui";
 import { can } from "@/server/context";
 import { loadOr404, readParams, type SearchParams } from "@/server/page";
@@ -27,10 +39,14 @@ export default async function CustomerPage({
   const { id } = await params;
   const sp = await readParams(searchParams);
   const c = await loadOr404(getCustomer(ctx, id));
-  const [jobs, work, rates] = await Promise.all([
+  const billingAccess = can(ctx, "invoice.manage");
+  const taxAccess = can(ctx, "tax.configure");
+  const [jobs, work, rates, invoices, billing] = await Promise.all([
     listJobs(ctx, { customerId: c.id, includeArchived: true }),
     listWorkslips(ctx, { customerId: c.id }, { sort: "service_date", dir: "desc", limit: 15 }),
     can(ctx, "rates.view") ? listCustomerRates(ctx, { customerId: c.id }) : Promise.resolve(null),
+    billingAccess ? listInvoices(ctx, { customerId: c.id }) : Promise.resolve(null),
+    billingAccess || taxAccess ? getCustomerBilling(ctx, c.id) : Promise.resolve(null),
   ]);
   const manage = can(ctx, "directory.manage");
   const address = [c.address_line1, c.address_line2, c.city, c.province, c.postal_code]
@@ -52,6 +68,11 @@ export default async function CustomerPage({
             <Link className="btn" href={`/workslips?customer=${c.id}`}>
               All work for this customer
             </Link>
+            {billingAccess && c.status === "active" ? (
+              <Link className="btn" href={`/invoices/new?customer=${c.id}`}>
+                New invoice
+              </Link>
+            ) : null}
             {manage ? (
               <ActionButton
                 action={setDirectoryStatusAction}
@@ -127,6 +148,8 @@ export default async function CustomerPage({
             )}
           </section>
 
+          {invoices ? <CustomerInvoices customerId={c.id} invoices={invoices} /> : null}
+
           {rates ? (
             <section className="card flush" aria-labelledby="rates-h">
               <div className="card-header">
@@ -191,6 +214,14 @@ export default async function CustomerPage({
         </div>
 
         <aside className="stack" style={{ gap: 18 }}>
+          {billing ? (
+            <CustomerBillingCards
+              customerId={c.id}
+              billing={billing}
+              canTerms={billingAccess}
+              canTax={taxAccess}
+            />
+          ) : null}
           <section className="card" aria-labelledby="contact-h">
             <h2 id="contact-h">Contact</h2>
             <dl className="kv">
@@ -246,6 +277,183 @@ export default async function CustomerPage({
           </section>
         </aside>
       </div>
+    </>
+  );
+}
+
+function CustomerInvoices({
+  customerId,
+  invoices,
+}: {
+  customerId: string;
+  invoices: Awaited<ReturnType<typeof listInvoices>>;
+}) {
+  const shown = invoices.slice(0, 12);
+  return (
+    <section className="card flush" aria-labelledby="invoices-h">
+      <div className="card-header">
+        <h2 id="invoices-h">Invoices</h2>
+        <Link href={`/invoices?customer=${customerId}`}>All invoices for this customer →</Link>
+      </div>
+      {shown.length === 0 ? (
+        <div className="empty">No invoices for this customer yet.</div>
+      ) : (
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Invoice</th>
+                <th scope="col">Date</th>
+                <th scope="col">Due</th>
+                <th scope="col" className="num">
+                  Tickets
+                </th>
+                <th scope="col">Status</th>
+                <th scope="col" className="num">
+                  Total (CAD)
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {shown.map((i) => (
+                <tr key={i.id}>
+                  <td className="nowrap">
+                    <Link href={`/invoices/${i.id}`}>{i.number ?? "Draft"}</Link>
+                  </td>
+                  <td className="nowrap">{i.invoice_date ? formatDate(i.invoice_date) : <Dash />}</td>
+                  <td className="nowrap">{i.due_date ? formatDate(i.due_date) : <Dash />}</td>
+                  <td className="num">{i.line_count}</td>
+                  <td>
+                    <InvoiceStatusBadge status={i.status} />
+                  </td>
+                  <td className="num">{i.totals ? formatCents(i.totals.gross) : <Dash />}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+const TREATMENT_OPTIONS = (Object.keys(TAX_TREATMENT_LABEL) as Array<keyof typeof TAX_TREATMENT_LABEL>).map(
+  (k) => ({
+    value: k,
+    label: TAX_TREATMENT_LABEL[k],
+  }),
+);
+
+function CustomerBillingCards({
+  customerId,
+  billing,
+  canTerms,
+  canTax,
+}: {
+  customerId: string;
+  billing: Awaited<ReturnType<typeof getCustomerBilling>>;
+  canTerms: boolean;
+  canTax: boolean;
+}) {
+  return (
+    <>
+      {canTerms ? (
+        <section className="card" aria-labelledby="terms-h">
+          <h2 id="terms-h">Payment terms</h2>
+          <p className="small">
+            {billing.payment_terms_days === null
+              ? "Uses the company default from Settings → Invoicing."
+              : termsLabel(billing.payment_terms_days)}
+          </p>
+          <ActionForm action={customerTermsAction} className="stack-form" aria-label="Payment terms">
+            <input type="hidden" name="id" value={customerId} />
+            <TextField
+              name="payment_terms_days"
+              label="Days to pay"
+              inputMode="numeric"
+              defaultValue={billing.payment_terms_days}
+              hint={`${TERMS_HINT} Leave empty for the company default.`}
+            />
+            <div>
+              <SubmitButton variant="secondary" small>
+                Save terms
+              </SubmitButton>
+            </div>
+          </ActionForm>
+        </section>
+      ) : null}
+      <section className="card" aria-labelledby="sales-tax-h" id="sales-tax">
+        <h2 id="sales-tax-h">Sales tax</h2>
+        <p>
+          <Badge
+            tone={
+              billing.tax_treatment === "review"
+                ? "warn"
+                : billing.tax_treatment === "standard"
+                  ? "ok"
+                  : "info"
+            }
+          >
+            {TAX_TREATMENT_LABEL[billing.tax_treatment]}
+          </Badge>
+        </p>
+        {billing.tax_reviewed_by_name ? (
+          <p className="meta">
+            Reviewed by {billing.tax_reviewed_by_name} on {formatDate(billing.tax_reviewed_on)}
+          </p>
+        ) : null}
+        {billing.tax_treatment_reason ? (
+          <p className="small">Reason: {billing.tax_treatment_reason}</p>
+        ) : null}
+        {billing.tax_treatment_evidence ? (
+          <p className="small">Evidence: {billing.tax_treatment_evidence}</p>
+        ) : null}
+        <p className="meta">
+          Ontario work is taxable at 13% HST. Out-of-province drop-off sites are always sent to tax review.
+        </p>
+        {canTax ? (
+          <details className="panel">
+            <summary>Change the sales tax rule</summary>
+            <div className="panel-body">
+              <ActionForm action={customerTaxRuleAction} className="stack-form" aria-label="Sales tax rule">
+                <input type="hidden" name="id" value={customerId} />
+                <SelectField
+                  name="tax_treatment"
+                  label="Sales to this customer"
+                  options={TREATMENT_OPTIONS}
+                  defaultValue={billing.tax_treatment}
+                  required
+                />
+                <TextAreaField
+                  name="tax_treatment_reason"
+                  label="Reason"
+                  defaultValue={billing.tax_treatment_reason}
+                  rows={2}
+                  hint="Required for zero-rated or exempt. Ask your accountant if unsure."
+                />
+                <TextAreaField
+                  name="tax_treatment_evidence"
+                  label="Evidence relied on"
+                  defaultValue={billing.tax_treatment_evidence}
+                  rows={2}
+                  hint="Contract, export documents or a ruling on file."
+                />
+                <TextAreaField
+                  name="tax_carrier_roles"
+                  label="Carriers and their roles (zero-rated freight)"
+                  defaultValue={billing.tax_carrier_roles}
+                  rows={2}
+                />
+                <div>
+                  <SubmitButton variant="secondary" small>
+                    Save sales tax rule
+                  </SubmitButton>
+                </div>
+              </ActionForm>
+            </div>
+          </details>
+        ) : null}
+      </section>
     </>
   );
 }

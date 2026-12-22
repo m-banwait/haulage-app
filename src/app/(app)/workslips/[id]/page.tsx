@@ -8,6 +8,7 @@ import {
   removeAttachmentAction,
   sameSheetAction,
 } from "@/app/actions/workslips";
+import { INVOICE_STATUS_LABEL, reopenBlock, ticketInvoiceFacts } from "@/domain/invoices";
 import { approvalRates, formatRate } from "@/domain/rates";
 import {
   getWorkslip,
@@ -87,6 +88,10 @@ export default async function WorkslipPage({
           payeeRateId: ws.approval.payee_rate_id,
         })
       : null;
+  const [invoiceFacts, reopenBlocked] = await Promise.all([
+    can(ctx, "invoice.manage") ? ticketInvoiceFacts(ctx, ws.id) : Promise.resolve(null),
+    canReview && ws.status === "approved" ? reopenBlock(db(), ctx.companyId, ws.id) : Promise.resolve(null),
+  ]);
   const undecided = review.duplicates.filter((d) => d.decision === null);
   const nextInQueue =
     sp.from === "review" ? "/workslips/review?approved=" + encodeURIComponent(ws.number) : "";
@@ -465,6 +470,47 @@ export default async function WorkslipPage({
             </section>
           ) : null}
 
+          {invoiceFacts && ws.status === "approved" ? (
+            <section className="card" aria-labelledby="invoice-h">
+              <h2 id="invoice-h">Invoice</h2>
+              {invoiceFacts.length === 0 ? (
+                <p className="small">
+                  Approved, not invoiced yet.{" "}
+                  {r.customer_id ? (
+                    <Link href={`/invoices/new?customer=${r.customer_id}`}>Start an invoice</Link>
+                  ) : null}
+                </p>
+              ) : (
+                <ul className="plain-list">
+                  {invoiceFacts.map((f) => (
+                    <li key={`${f.invoice_id}-${f.line_status}`}>
+                      <Link href={`/invoices/${f.invoice_id}`}>{f.number ?? "Draft invoice"}</Link>{" "}
+                      <Badge
+                        tone={
+                          f.line_status === "issued"
+                            ? "info"
+                            : f.line_status === "credited"
+                              ? "warn"
+                              : undefined
+                        }
+                      >
+                        {f.line_status === "reserved"
+                          ? "On a draft"
+                          : f.line_status === "credited"
+                            ? `Credited${f.credit_note_number ? ` by ${f.credit_note_number}` : ""}`
+                            : INVOICE_STATUS_LABEL[f.invoice_status]}
+                      </Badge>
+                      <div className="meta">
+                        {f.invoice_date ? formatDate(f.invoice_date) : `Reserved by ${f.reserved_by_name}`}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <p className="meta">Invoicing is tracked separately from the review status.</p>
+            </section>
+          ) : null}
+
           <section className="card" aria-labelledby="evidence-h">
             <h2 id="evidence-h">Evidence</h2>
             {ws.attachments.length === 0 ? (
@@ -548,19 +594,23 @@ export default async function WorkslipPage({
                 <p className="small muted">
                   The approval record is kept and marked as withdrawn. The ticket goes back for correction.
                 </p>
-                <ActionForm
-                  action={changeStatusAction}
-                  className="stack-form"
-                  confirm={`Withdraw the approval of ${ws.number}?`}
-                >
-                  <input type="hidden" name="id" value={ws.id} />
-                  <input type="hidden" name="action" value="reopen" />
-                  <input type="hidden" name="revision" value={ws.revision} />
-                  <TextAreaField name="reason" label="Reason" required rows={2} />
-                  <div>
-                    <SubmitButton variant="danger">Withdraw approval</SubmitButton>
-                  </div>
-                </ActionForm>
+                {reopenBlocked ? (
+                  <Notice tone="warn">{reopenBlocked}</Notice>
+                ) : (
+                  <ActionForm
+                    action={changeStatusAction}
+                    className="stack-form"
+                    confirm={`Withdraw the approval of ${ws.number}?`}
+                  >
+                    <input type="hidden" name="id" value={ws.id} />
+                    <input type="hidden" name="action" value="reopen" />
+                    <input type="hidden" name="revision" value={ws.revision} />
+                    <TextAreaField name="reason" label="Reason" required rows={2} />
+                    <div>
+                      <SubmitButton variant="danger">Withdraw approval</SubmitButton>
+                    </div>
+                  </ActionForm>
+                )}
               </div>
             </details>
           ) : null}

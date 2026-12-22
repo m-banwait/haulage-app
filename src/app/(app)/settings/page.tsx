@@ -2,6 +2,7 @@ import {
   Boxes,
   Building2,
   DollarSign,
+  FileText,
   History,
   KeyRound,
   MapPin,
@@ -56,6 +57,13 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         description: "Account number, method, filing frequency, reporting periods and rates.",
         icon: <Receipt size={20} aria-hidden />,
         permission: "tax.configure",
+      },
+      {
+        href: "/settings/invoicing",
+        title: "Invoicing",
+        description: "Invoice and credit note numbering, default payment terms, a note on every invoice.",
+        icon: <FileText size={20} aria-hidden />,
+        permission: "invoice.manage",
       },
       {
         href: "/settings/history",

@@ -10,6 +10,7 @@ import {
   Tabs,
   withParams,
 } from "@/components/ui";
+import { invoicedByMonth, unbilledByCustomer } from "@/domain/billingReports";
 import {
   duplicateDecisions,
   quantitiesByUnit,
@@ -19,7 +20,8 @@ import {
   type QuantityRow,
 } from "@/domain/reports";
 import { setupIssues } from "@/domain/tax";
-import { formatDate, formatDateTime, isIsoDate, monthRange, todayIn } from "@/lib/dates";
+import { formatDate, formatDateTime, formatMonth, isIsoDate, monthRange, todayIn } from "@/lib/dates";
+import { formatCents } from "@/lib/money";
 import { formatQuantity, sumDecimals } from "@/lib/quantities";
 import { can, type Ctx } from "@/server/context";
 import { readParams, type SearchParams } from "@/server/page";
@@ -32,6 +34,7 @@ const TABS = [
   { key: "backlog", label: "Review backlog" },
   { key: "duplicates", label: "Duplicate decisions" },
   { key: "setup", label: "Tax and missing setup" },
+  { key: "invoicing", label: "Invoicing" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -67,21 +70,23 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
   const ctx = await requireCtx();
   if (!can(ctx, "reports.view")) return <Forbidden what="reports" />;
   const params = await readParams(searchParams);
-  const tab: TabKey = TABS.some((t) => t.key === params.tab) ? (params.tab as TabKey) : "quantities";
+  const tabs = TABS.filter((t) => t.key !== "invoicing" || can(ctx, "invoice.manage"));
+  const tab: TabKey = tabs.some((t) => t.key === params.tab) ? (params.tab as TabKey) : "quantities";
   return (
     <>
       <PageHeader
         title="Reports"
-        subtitle="Operational reports for v0.1. Money reports arrive with invoicing, receipts and bills."
+        subtitle="Work, review and invoicing reports. Collection and payable reports arrive with receipts and bills."
       />
       <Tabs
         current={tab}
-        tabs={TABS.map((t) => ({ key: t.key, label: t.label, href: `/reports?tab=${t.key}` }))}
+        tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: `/reports?tab=${t.key}` }))}
       />
       {tab === "quantities" ? <Quantities ctx={ctx} params={params} /> : null}
       {tab === "backlog" ? <Backlog ctx={ctx} /> : null}
       {tab === "duplicates" ? <Duplicates ctx={ctx} /> : null}
       {tab === "setup" ? <Setup ctx={ctx} /> : null}
+      {tab === "invoicing" ? <Invoicing ctx={ctx} /> : null}
     </>
   );
 }
@@ -443,5 +448,117 @@ async function Setup({ ctx }: { ctx: Ctx }) {
         )}
       </section>
     </div>
+  );
+}
+
+async function Invoicing({ ctx }: { ctx: Ctx }) {
+  const [months, unbilled] = await Promise.all([invoicedByMonth(ctx, 12), unbilledByCustomer(ctx)]);
+  return (
+    <>
+      <section className="card flush" aria-labelledby="by-month-h">
+        <div className="card-header">
+          <h2 id="by-month-h">Invoiced by month</h2>
+          <Link href="/invoices">Open invoices →</Link>
+        </div>
+        {months.length === 0 ? (
+          <EmptyState title="No invoices issued yet" />
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Month</th>
+                  <th scope="col" className="num">
+                    Invoices
+                  </th>
+                  <th scope="col" className="num">
+                    Credit notes
+                  </th>
+                  <th scope="col" className="num">
+                    Sales before tax
+                  </th>
+                  <th scope="col" className="num">
+                    HST
+                  </th>
+                  <th scope="col" className="num">
+                    Total (CAD)
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {months.map((m) => (
+                  <tr key={m.month}>
+                    <td>
+                      <Link
+                        href={`/invoices?view=issued&from=${monthRange(m.month).start}&to=${monthRange(m.month).end}`}
+                      >
+                        {formatMonth(m.month)}
+                      </Link>
+                    </td>
+                    <td className="num">{m.invoices}</td>
+                    <td className="num">
+                      {m.credits ? (
+                        <>
+                          {m.credits} <span className="meta">({formatCents(-m.credited)})</span>
+                        </>
+                      ) : (
+                        0
+                      )}
+                    </td>
+                    <td className="num">{formatCents(m.net)}</td>
+                    <td className="num">{formatCents(m.tax)}</td>
+                    <td className="num">
+                      <strong>{formatCents(m.gross)}</strong>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <p className="meta">
+        By document date: invoices in the month they are dated, credit notes (negative) in the month they are
+        issued.
+      </p>
+      <section className="card flush" aria-labelledby="unbilled-h">
+        <div className="card-header">
+          <h2 id="unbilled-h">Approved work not yet invoiced</h2>
+          <Link href="/invoices?view=unbilled">Invoice it →</Link>
+        </div>
+        {unbilled.length === 0 ? (
+          <EmptyState title="Every approved ticket is on an issued invoice" />
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Customer</th>
+                  <th scope="col" className="num">
+                    Tickets
+                  </th>
+                  <th scope="col" className="num">
+                    Of which on a draft
+                  </th>
+                  <th scope="col">Oldest work</th>
+                </tr>
+              </thead>
+              <tbody>
+                {unbilled.map((u) => (
+                  <tr key={u.customer_id}>
+                    <td>
+                      <Link href={`/invoices/new?customer=${u.customer_id}`}>{u.customer_name}</Link>
+                    </td>
+                    <td className="num">{u.tickets}</td>
+                    <td className="num">{u.on_drafts}</td>
+                    <td className="nowrap">{formatDate(u.oldest)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
   );
 }

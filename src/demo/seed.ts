@@ -12,6 +12,13 @@ import { createCustomer, createPayee, addTaxRegistration } from "@/domain/direct
 import { addAssignment, archiveTruck, createTruck, renumberTruck } from "@/domain/fleet";
 import { createJob, createMaterial, createSite, listUnits } from "@/domain/operations";
 import { addCustomerRate, addPayeeRate } from "@/domain/rates";
+import {
+  addTicketsToDraft,
+  createInvoiceDraft,
+  issueInvoice,
+  recordDelivery,
+  updateDraftDetails,
+} from "@/domain/invoices";
 import { addFrequency, generatePeriods, getTaxProfile, updateTaxProfile } from "@/domain/tax";
 import { addMember, createLocalUser, setLocalPassword } from "@/domain/users";
 import {
@@ -21,6 +28,7 @@ import {
   decideDuplicate,
   findDuplicates,
   getWorkslip,
+  listApprovedUnbilled,
   type EntryInput,
 } from "@/domain/workslips";
 import type { Ctx } from "@/server/context";
@@ -47,6 +55,13 @@ export async function deleteDemoCompany(): Promise<boolean> {
   if (!id) return false;
   await withTx(async (tx) => {
     const tables = [
+      "sales_tax_event",
+      "document_delivery",
+      "credit_note_line",
+      "credit_note",
+      "invoice_line",
+      "invoice",
+      "billing_settings",
       "workslip_attachment",
       "duplicate_decision",
       "workslip_event",
@@ -774,6 +789,26 @@ export async function createDemoCompany(): Promise<string> {
     },
     null,
   );
+
+  // Invoicing: one issued invoice (company trucks and a broker truck together) with a delivery
+  // record, and one open draft. The rest of the approved work is left to invoice yourself.
+  const recent = async (customer: string, from: string) =>
+    (await listApprovedUnbilled(admin, customer))
+      .filter((t) => t.service_date >= from)
+      .map((t) => t.workslip_id);
+  const issued = await createInvoiceDraft(admin, { customer_id: bluewater });
+  await addTicketsToDraft(admin, issued.id, { workslip_ids: await recent(bluewater, d(-10)), revision: 1 });
+  await updateDraftDetails(admin, issued.id, { customer_reference: "PO 7731-HWY11", revision: 2 });
+  const { number } = await issueInvoice(admin, issued.id, { revision: 3 });
+  await recordDelivery(admin, {
+    invoice_id: issued.id,
+    delivered_on: today,
+    method: "email",
+    recipient: "ap@bluewater.demo.test",
+    note: `Sent ${number} as a PDF attachment`,
+  });
+  const draft = await createInvoiceDraft(admin, { customer_id: stonebridge });
+  await addTicketsToDraft(admin, draft.id, { workslip_ids: await recent(stonebridge, d(-7)), revision: 1 });
 
   return companyId;
 }

@@ -2,6 +2,7 @@ import {
   BarChart3,
   ClipboardList,
   Contact,
+  FileText,
   Handshake,
   LayoutDashboard,
   Receipt,
@@ -32,6 +33,15 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
       ? (
           await db().one<{ n: number }>(
             sql`SELECT count(*)::int AS n FROM workslip WHERE company_id = ${ctx.companyId} AND status = 'in_review'`,
+          )
+        ).n
+      : 0;
+
+  const draftCount =
+    ctx && can(ctx, "invoice.manage")
+      ? (
+          await db().one<{ n: number }>(
+            sql`SELECT count(*)::int AS n FROM invoice WHERE company_id = ${ctx.companyId} AND status = 'draft'`,
           )
         ).n
       : 0;
@@ -77,7 +87,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
             <NavLink href="/fleet" label="Fleet" icon={<Truck size={18} aria-hidden />} />
             <NavLink href="/customers" label="Customers" icon={<Contact size={18} aria-hidden />} />
           </nav>
-          {/* Billing (invoices, receipts, driver and broker bills) arrives in v0.2–v0.4 and stays hidden until then. */}
+          {/* Billing: receipts (v0.3) and driver and broker bills (v0.4) join Invoices when released. */}
+          {can(ctx, "invoice.manage") ? (
+            <nav className="nav-group" aria-labelledby="nav-billing">
+              <div className="nav-group-title" id="nav-billing">
+                Billing
+              </div>
+              <NavLink
+                href="/invoices"
+                label="Invoices"
+                icon={<FileText size={18} aria-hidden />}
+                count={draftCount}
+              />
+            </nav>
+          ) : null}
           <nav className="nav-group" aria-labelledby="nav-directory">
             <div className="nav-group-title" id="nav-directory">
               Directory

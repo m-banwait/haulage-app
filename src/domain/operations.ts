@@ -13,10 +13,30 @@ export interface SiteRow {
   id: string;
   name: string;
   address: string | null;
+  /** Province code, or XX for outside Canada. Decides the place of supply for GST/HST. */
+  province: string;
   notes: string | null;
   status: "active" | "archived";
   revision: number;
 }
+
+/** Provinces and territories for sites; XX means outside Canada. */
+export const SITE_PROVINCES = [
+  { value: "ON", label: "Ontario" },
+  { value: "QC", label: "Quebec" },
+  { value: "MB", label: "Manitoba" },
+  { value: "AB", label: "Alberta" },
+  { value: "BC", label: "British Columbia" },
+  { value: "NB", label: "New Brunswick" },
+  { value: "NL", label: "Newfoundland and Labrador" },
+  { value: "NS", label: "Nova Scotia" },
+  { value: "NT", label: "Northwest Territories" },
+  { value: "NU", label: "Nunavut" },
+  { value: "PE", label: "Prince Edward Island" },
+  { value: "SK", label: "Saskatchewan" },
+  { value: "YT", label: "Yukon" },
+  { value: "XX", label: "Outside Canada" },
+] as const;
 
 export interface JobRow {
   id: string;
@@ -53,7 +73,7 @@ export interface UnitRow {
 
 export async function listSites(ctx: Ctx, includeArchived = false, tx: Db = db()) {
   return tx.many<SiteRow>(sql`
-    SELECT id, name, address, notes, status, revision FROM site
+    SELECT id, name, address, province, notes, status, revision FROM site
     WHERE company_id = ${ctx.companyId} ${includeArchived ? sql.empty : sql`AND status = 'active'`}
     ORDER BY status, name`);
 }
@@ -92,6 +112,10 @@ export async function listUnits(ctx: Ctx, includeArchived = false, tx: Db = db()
 const siteSchema = z.object({
   name: reqText("Enter the site name."),
   address: optText(300),
+  province: z.preprocess(
+    (v) => (v === undefined || v === null || v === "" ? "ON" : v),
+    z.enum(SITE_PROVINCES.map((p) => p.value) as [string, ...string[]], { error: "Choose the province." }),
+  ),
   notes: optText(1000),
 });
 
@@ -104,8 +128,8 @@ export async function createSite(ctx: Ctx, input: Record<string, unknown>, reque
       { scope: ctx.companyId, operation: "site.create", requestKey, body: data, actor: ctx.userId },
       async () => {
         const row = await tx.one<{ id: string }>(sql`
-        INSERT INTO site (company_id, name, address, notes, created_by)
-        VALUES (${ctx.companyId}, ${data.name}, ${data.address}, ${data.notes}, ${ctx.userId}) RETURNING id`);
+        INSERT INTO site (company_id, name, address, province, notes, created_by)
+        VALUES (${ctx.companyId}, ${data.name}, ${data.address}, ${data.province}, ${data.notes}, ${ctx.userId}) RETURNING id`);
         await audit(tx, {
           companyId: ctx.companyId,
           actorUserId: ctx.userId,

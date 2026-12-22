@@ -28,6 +28,7 @@ import {
   revisionField,
 } from "@/server/validation";
 import { isUuid, likePattern } from "./common";
+import { reopenBlock } from "./invoices";
 import { findCustomerRateId, findPayeeRateId } from "./rates";
 import { resolveAssignment, type AssignmentResolution } from "./truckLookup";
 
@@ -545,7 +546,9 @@ export async function changeWorkslipStatus(
           reopen: "needs_correction",
         };
         if (data.action === "reopen") {
-          // v0.2+: a ticket on an invoice draft must be removed from the draft first.
+          // A ticket on a draft or issued invoice keeps its approval (I03).
+          const blocked = await reopenBlock(tx, ctx.companyId, ws.id);
+          if (blocked) throw validation(`This workslip cannot be reopened. ${blocked}`);
           await tx.exec(sql`
             UPDATE workslip_approval SET superseded_at = now(), superseded_by = ${ctx.userId}, superseded_reason = ${data.reason}
             WHERE workslip_id = ${ws.id} AND superseded_at IS NULL`);
@@ -1293,12 +1296,13 @@ export async function countWorkslipsByStatus(
   return out;
 }
 
-/** v0.2's invoice picker will read only live approvals; this is that query. */
+/** Approved tickets not on a draft or issued invoice (live approvals only). */
 export async function listApprovedUnbilled(ctx: Ctx, customerId: string, tx: Db = db()) {
   return tx.many<{ workslip_id: string; number: string; service_date: string; payee_name: string }>(sql`
     SELECT w.id AS workslip_id, w.number, ap.service_date, ap.payee_name
     FROM workslip_approval ap JOIN workslip w ON w.id = ap.workslip_id
     WHERE ap.company_id = ${ctx.companyId} AND ap.customer_id = ${customerId}
       AND ap.superseded_at IS NULL AND w.status = 'approved'
+      AND NOT EXISTS (SELECT 1 FROM invoice_line l WHERE l.workslip_id = w.id AND l.status IN ('reserved', 'issued'))
     ORDER BY ap.service_date, w.number`);
 }

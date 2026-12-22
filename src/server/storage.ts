@@ -86,6 +86,25 @@ export async function prepareUpload(companyId: string, file: File, rule?: Upload
   };
 }
 
+/** A document the app made itself (an issued invoice PDF), stored like any private file. */
+export function prepareGenerated(
+  companyId: string,
+  bytes: Buffer,
+  name: string,
+  contentType: string,
+): PreparedFile {
+  const fileId = randomUUID();
+  return {
+    fileId,
+    storageKey: `${companyId}/${fileId}`,
+    contentType,
+    sizeBytes: bytes.length,
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    originalName: name.replace(/[^\w.\- ()]+/g, "_").slice(0, 120),
+    bytes,
+  };
+}
+
 export async function writeStoredFile(storageKey: string, bytes: Buffer): Promise<void> {
   const p = keyPath(storageKey);
   await mkdir(path.dirname(p), { recursive: true });

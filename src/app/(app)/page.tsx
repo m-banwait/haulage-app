@@ -1,9 +1,11 @@
 import { CheckCircle2, Circle, Plus } from "lucide-react";
 import Link from "next/link";
+import { invoicedByMonth, unbilledByCustomer } from "@/domain/billingReports";
 import { overviewStats } from "@/domain/reports";
 import { setupChecklist, setupIssues } from "@/domain/tax";
 import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
 import { addMonths, formatDate, formatMonth, formatShortDate, monthRange, todayIn } from "@/lib/dates";
+import { formatCents } from "@/lib/money";
 import { formatQuantity } from "@/lib/quantities";
 import { Dash, Notice, PageHeader, PayeeLabel, Stat, StatusBadge } from "@/components/ui";
 import { can } from "@/server/context";
@@ -22,12 +24,17 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const next = addMonths(`${month}-01`, 1).slice(0, 7);
   const isAdmin = can(ctx, "company.configure");
 
-  const [stats, recent, checklist, issues] = await Promise.all([
+  const billing = can(ctx, "invoice.manage");
+  const [stats, recent, checklist, issues, invoiced, unbilled] = await Promise.all([
     overviewStats(ctx, start, end),
     listWorkslips(ctx, {}, { sort: "number", dir: "desc", limit: 8 }),
     isAdmin ? setupChecklist(ctx) : Promise.resolve([]),
     isAdmin || can(ctx, "tax.configure") ? setupIssues(ctx) : Promise.resolve([]),
+    billing ? invoicedByMonth(ctx, 36) : Promise.resolve(null),
+    billing ? unbilledByCustomer(ctx) : Promise.resolve(null),
   ]);
+  const monthInvoiced = invoiced?.find((m) => m.month === month) ?? null;
+  const waiting = unbilled?.reduce((s, u) => s + u.tickets - u.on_drafts, 0) ?? 0;
   const incomplete = checklist.filter((c) => !c.done);
   const range = `from=${start}&to=${end}`;
   const totalWork = Object.values(stats.counts).reduce((a, b) => a + b, 0);
@@ -231,8 +238,32 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                 </li>
               ))}
             </ul>
-            <p className="meta">Updated {formatDate(today)}. Money totals arrive with invoicing (v0.2).</p>
+            <p className="meta">Updated {formatDate(today)}.</p>
           </section>
+          {invoiced ? (
+            <section className="card" aria-labelledby="invoicing-h">
+              <h2 id="invoicing-h">Invoicing</h2>
+              <dl className="kv">
+                <dt>Invoiced in {formatMonth(month)}</dt>
+                <dd>
+                  <Link href={`/invoices?view=issued&${range}`}>
+                    {formatCents(monthInvoiced?.gross ?? 0)}
+                  </Link>
+                  <div className="meta">
+                    {monthInvoiced?.invoices ?? 0} invoice{monthInvoiced?.invoices === 1 ? "" : "s"}, incl.
+                    HST, less credits
+                  </div>
+                </dd>
+                <dt>Approved, not invoiced</dt>
+                <dd>
+                  <Link href="/invoices?view=unbilled">
+                    {waiting} ticket{waiting === 1 ? "" : "s"}
+                  </Link>
+                </dd>
+              </dl>
+              <p className="meta">Collected amounts arrive with receipts (v0.3).</p>
+            </section>
+          ) : null}
         </div>
       </div>
     </>

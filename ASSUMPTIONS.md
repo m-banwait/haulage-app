@@ -66,6 +66,52 @@ are reversible defaults. Tell me if any should change.
 - A contractor's GST/HST registration is recorded on their own driver or broker record, with dates
   and evidence. The company's registration says nothing about theirs.
 
+## Invoicing (v0.2)
+
+These are pilot defaults from the workplan. All can be changed later.
+
+- **Who:** only the Administrator and Finance roles see and make invoices. Changing a customer's
+  sales tax rule needs the GST/HST settings permission (Administrator and Finance).
+- **One line per ticket.** A ticket can be on only one draft or issued invoice at a time. The
+  database enforces this, so two people adding the same ticket at the same moment cannot both
+  succeed. The other person sees who holds it and since when.
+- **Price:** the customer price recorded when the ticket was approved. If none was recorded, the
+  price in force on the service date is used, in this order: job and material, job, material, then
+  the customer's general price. A missing price blocks issue until someone sets one on the line
+  with a reason. Prices are before tax unless a rate is marked as including tax.
+- **HST:** each line's amount is rounded to the cent first, then its HST is calculated and rounded
+  (half a cent rounds up), then the lines are added. The HST rate is the one in your dated rate
+  schedule on the invoice date.
+- **Where the work counts for tax:** the province of the drop-off site, or of the pickup site if
+  there is no drop-off, or Ontario if neither is known. Only Ontario HST is calculated. Work in any
+  other province, and customers whose rule is "needs review", are held for tax review and cannot
+  be issued.
+- **Customer tax rule:** standard HST by default. Zero-rated freight and exempt need a written
+  reason and evidence; zero-rated freight also needs the carrier roles. The app never picks a rule
+  from the truck, the payer's address or a broker.
+- **Invoice date:** left empty, it is the day you issue it. It cannot be in the future, and its
+  GST/HST reporting period must exist and be open. The HST is recorded in that period when the
+  invoice is issued, not when it is paid.
+- **Terms:** the invoice's own terms, else the customer's, else the company default (Net 30). The
+  due date is the invoice date plus the terms.
+- **Numbers:** INV-1001 and CN-1001 onward, per company. You can set the next number in Settings →
+  Invoicing, for example to continue after your old invoices. A number is given only when an
+  invoice is issued, so discarded drafts leave no gaps.
+- **Old work:** a ticket worked more than 30 days before the invoice date is a warning, not a block.
+  The note is kept with its tax record.
+- **The PDF** is made once, when the invoice is issued, and stored. Downloads always return that
+  same file, even after a rate or address changes. Driver and broker names and pay rates are never
+  printed. A draft preview is marked "PREVIEW - NOT ISSUED".
+- **Sending:** the app does not send email. You download the PDF, send it yourself, and record the
+  date, method and recipient.
+- **Corrections:** an issued invoice is never edited or deleted. It is credited in full by a credit
+  note dated today, in an open period, and the HST is reversed in that period. A replacement draft
+  with the same tickets can be started straight away. Partial credits are not in v1.
+- **Drafts:** discarding a draft needs a reason and frees its tickets. A ticket on a draft or issued
+  invoice cannot be reopened for correction until it is taken off.
+- **Demo:** the demo company includes one issued invoice (INV-1001, Bluewater Paving, recorded as
+  emailed to a `.test` address; nothing is actually sent) and one draft for Stonebridge Aggregates.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The
@@ -83,5 +129,8 @@ are reversible defaults. Tell me if any should change.
   - Changing the logo does not count as editing the company details, so it never blocks someone
     saving the address at the same moment.
   - A demo reset removes the demo company's logo along with its other data.
-- Billing (invoices, receipts, bills) is hidden from the navigation until v0.2–v0.4. Overview shows
-  work counts only, as the workplan says for v0.1.
+- The **Billing** menu group shows **Invoices** (with the number of drafts) to people who can make
+  invoices. Receipts and bills join it in v0.3–v0.4. Overview adds an Invoicing card: invoiced this
+  month, and approved work not yet invoiced.
+- On the invoice builder, the ticket list combines date and ticket, and quantity and price, so the
+  line total stays visible on 1024 px screens without scrolling sideways.

@@ -1,10 +1,10 @@
 import { db, sql, type Db } from "@/lib/db";
-import type { Ctx } from "@/server/context";
+import { can, type Ctx } from "@/server/context";
 import { likePattern } from "./common";
 
-/** Search across tickets, trucks (current or previous unit numbers), customers and payees in the active company. */
+/** Search across tickets, trucks (current or previous unit numbers), invoices, customers and payees in the active company. */
 export interface SearchResult {
-  type: "Workslips" | "Trucks" | "Customers" | "Drivers" | "Brokers";
+  type: "Workslips" | "Trucks" | "Invoices" | "Customers" | "Drivers" | "Brokers";
   id: string;
   title: string;
   detail: string;
@@ -15,7 +15,7 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
   const term = q.trim();
   const pattern = likePattern(term);
   if (!pattern || term.length < 1) return [];
-  const [workslips, trucks, customers, drivers, brokers] = await Promise.all([
+  const [workslips, trucks, customers, drivers, brokers, invoices] = await Promise.all([
     tx.many<{
       id: string;
       number: string;
@@ -46,6 +46,15 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
     tx.many<{ id: string; name: string; status: string }>(sql`
       SELECT id, display_name AS name, status FROM broker WHERE company_id = ${ctx.companyId}
         AND (display_name ILIKE ${pattern} OR legal_name ILIKE ${pattern}) ORDER BY display_name LIMIT 5`),
+    can(ctx, "invoice.manage")
+      ? tx.many<{ id: string; number: string; invoice_date: string; customer: string; status: string }>(sql`
+          SELECT i.id, i.number, i.invoice_date, c.name AS customer, i.status
+          FROM invoice i JOIN customer c ON c.id = i.customer_id
+          WHERE i.company_id = ${ctx.companyId} AND i.number IS NOT NULL
+            AND (i.number ILIKE ${pattern} OR i.customer_reference ILIKE ${pattern}
+                 OR EXISTS (SELECT 1 FROM credit_note cn WHERE cn.invoice_id = i.id AND cn.number ILIKE ${pattern}))
+          ORDER BY i.invoice_date DESC, i.number DESC LIMIT 5`)
+      : Promise.resolve([]),
   ]);
   return [
     ...workslips.map((w) => ({
@@ -74,6 +83,15 @@ export async function search(ctx: Ctx, q: string, tx: Db = db()): Promise<Search
         .filter(Boolean)
         .join(" · "),
       href: `/fleet/${t.id}`,
+    })),
+    ...invoices.map((i) => ({
+      type: "Invoices" as const,
+      id: i.id,
+      title: i.number,
+      detail: [i.invoice_date, i.customer, i.status === "credited" ? "Credited" : null]
+        .filter(Boolean)
+        .join(" · "),
+      href: `/invoices/${i.id}`,
     })),
     ...customers.map((c) => ({
       type: "Customers" as const,

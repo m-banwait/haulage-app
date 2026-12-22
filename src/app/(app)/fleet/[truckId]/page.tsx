@@ -8,10 +8,13 @@ import {
   renumberTruckAction,
   updateTruckAction,
 } from "@/app/actions/fleet";
+import { truckInvoices } from "@/domain/billingReports";
 import { listPayees } from "@/domain/directory";
+import { INVOICE_STATUS_LABEL } from "@/domain/invoices";
 import { getTruck, listAssignments, listTruckDocuments, listUnitNumbers } from "@/domain/fleet";
 import { listWorkslips } from "@/domain/workslips";
 import { formatDate, formatDateTime, todayIn } from "@/lib/dates";
+import { formatCents } from "@/lib/money";
 import { formatQuantity, sumDecimals } from "@/lib/quantities";
 import { ActionForm, SelectField, SubmitButton, TextAreaField, TextField } from "@/components/forms";
 import { Badge, Dash, EmptyState, Notice, PageHeader, PayeeLabel, StatusBadge, Tabs } from "@/components/ui";
@@ -21,7 +24,7 @@ import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Truck" };
 
-type Tab = "workslips" | "assignments" | "numbers" | "documents";
+type Tab = "workslips" | "invoices" | "assignments" | "numbers" | "documents";
 
 function fmtBytes(n: string) {
   const v = Number(n);
@@ -39,14 +42,21 @@ export default async function TruckPage({
   const { truckId } = await params;
   const sp = await readParams(searchParams);
   const truck = await loadOr404(getTruck(ctx, truckId));
+  const billing = can(ctx, "invoice.manage");
   const tab: Tab =
-    sp.tab === "assignments" || sp.tab === "numbers" || sp.tab === "documents" ? sp.tab : "workslips";
-  const [work, assignments, numbers, documents, drivers] = await Promise.all([
+    sp.tab === "assignments" ||
+    sp.tab === "numbers" ||
+    sp.tab === "documents" ||
+    (sp.tab === "invoices" && billing)
+      ? sp.tab
+      : "workslips";
+  const [work, assignments, numbers, documents, drivers, invoiced] = await Promise.all([
     listWorkslips(ctx, { truckId: truck.id }, { sort: sp.sort ?? "service_date", dir: sp.dir ?? "desc" }),
     listAssignments(ctx, truck.id),
     listUnitNumbers(ctx, truck.id),
     listTruckDocuments(ctx, truck.id),
     truck.ownership === "own" ? listPayees(ctx, "driver") : Promise.resolve([]),
+    billing ? truckInvoices(ctx, truck.id) : Promise.resolve(null),
   ]);
   const manage = can(ctx, "fleet.manage");
   const enter = can(ctx, "workslip.enter");
@@ -143,6 +153,16 @@ export default async function TruckPage({
             current={tab}
             tabs={[
               { key: "workslips", label: "Workslips", count: work.length, href: tabHref("workslips") },
+              ...(invoiced
+                ? [
+                    {
+                      key: "invoices",
+                      label: "Invoices",
+                      count: invoiced.rows.filter((r) => r.line_status !== "credited").length,
+                      href: tabHref("invoices"),
+                    },
+                  ]
+                : []),
               {
                 key: "assignments",
                 label: "Assignments",
@@ -484,6 +504,8 @@ export default async function TruckPage({
             </section>
           ) : null}
 
+          {tab === "invoices" && invoiced ? <TruckInvoicesTab data={invoiced} /> : null}
+
           {tab === "documents" ? (
             <section className="card flush" aria-label="Documents">
               <div className="card-header">
@@ -590,7 +612,7 @@ export default async function TruckPage({
               <dd className="meta">{truck.id}</dd>
             </dl>
             <p className="meta">
-              Invoices, collections and driver or broker costs for this truck arrive with v0.2–v0.4.
+              Collections and driver or broker costs for this truck arrive with v0.3–v0.4.
             </p>
           </section>
 
@@ -702,6 +724,112 @@ export default async function TruckPage({
           ) : null}
         </aside>
       </div>
+    </>
+  );
+}
+
+const LINE_STATUS: Record<string, string> = {
+  reserved: "On a draft",
+  issued: "Invoiced",
+  credited: "Credited",
+};
+
+function TruckInvoicesTab({ data }: { data: Awaited<ReturnType<typeof truckInvoices>> }) {
+  const { rows, summary } = data;
+  return (
+    <>
+      <div className="grid grid-4">
+        <div className="card stat">
+          <span className="stat-label">Invoiced</span>
+          <span className="stat-value">{formatCents(summary.gross)}</span>
+          <span className="stat-note">
+            {formatCents(summary.net)} before tax · {summary.invoicedTickets} ticket
+            {summary.invoicedTickets === 1 ? "" : "s"}
+          </span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">On draft invoices</span>
+          <span className="stat-value">{summary.onDrafts}</span>
+          <span className="stat-note">Reserved, not issued yet</span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">Approved, not invoiced</span>
+          <span className="stat-value">{summary.unbilled}</span>
+          <span className="stat-note">
+            <Link href="/invoices?view=unbilled">Invoice approved work</Link>
+          </span>
+        </div>
+        <div className="card stat">
+          <span className="stat-label">Collected</span>
+          <span className="stat-value">—</span>
+          <span className="stat-note">Receipts arrive in v0.3</span>
+        </div>
+      </div>
+      <section className="card flush" aria-label="Invoice lines for this truck">
+        {rows.length === 0 ? (
+          <EmptyState title="No invoices for this truck yet">
+            Its approved tickets appear here once they are put on an invoice.
+          </EmptyState>
+        ) : (
+          <div className="table-wrap tall">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Date · ticket</th>
+                  <th scope="col">Customer · invoice</th>
+                  <th scope="col" className="num">
+                    Quantity
+                  </th>
+                  <th scope="col" className="num">
+                    Before tax · tax
+                  </th>
+                  <th scope="col" className="num">
+                    Total
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.invoice_id}-${r.workslip_id}`}>
+                    <td className="cell-links">
+                      <span className="nowrap">{formatDate(r.service_date)}</span> ·{" "}
+                      <Link href={`/workslips/${r.workslip_id}`}>{r.workslip_number}</Link>
+                      <div className="meta">
+                        Ticket {r.ticket_reference} · unit {r.unit_number}
+                      </div>
+                    </td>
+                    <td>
+                      {r.customer_name}
+                      <div className="meta">
+                        <Link href={`/invoices/${r.invoice_id}`}>{r.number ?? "Draft"}</Link> ·{" "}
+                        {LINE_STATUS[r.line_status] ??
+                          INVOICE_STATUS_LABEL[r.status as keyof typeof INVOICE_STATUS_LABEL]}
+                        {r.invoice_date ? ` · ${formatDate(r.invoice_date)}` : ""}
+                      </div>
+                    </td>
+                    <td className="num nowrap">{formatQuantity(r.quantity, r.unit_code)}</td>
+                    <td className="num nowrap">
+                      {r.net === null || r.gross === null ? (
+                        <Dash />
+                      ) : (
+                        <>
+                          {formatCents(r.net)}
+                          <div className="meta">Tax {formatCents(r.gross - r.net)}</div>
+                        </>
+                      )}
+                    </td>
+                    <td className="num">{r.gross === null ? <Dash /> : formatCents(r.gross)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <p className="meta">
+        The unit shown is the number the truck had on the day of the work. Credited lines stay listed with
+        their original amounts.
+      </p>
     </>
   );
 }
