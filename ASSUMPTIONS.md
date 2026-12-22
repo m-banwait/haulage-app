@@ -413,7 +413,8 @@ These are pilot defaults from the workplan. All can be changed later.
   tickets, and a page can hold more than one. Each ticket gets its own draft workslip, and its pages
   are attached to that workslip as a PDF. The original file is always kept and linked.
 - Model: Claude Opus 5.5 (`claude-opus-5-5`), effort "medium" (`SCAN_EFFORT` changes it). Each
-  reading is one API call with a fixed JSON answer format. Up to 8 pages go in one call
+  reading is one API call with a fixed JSON answer format, in which a ticket's fields are a list
+  of entries that name their field (a smaller format for Anthropic to compile). Up to 8 pages go in one call
   (`SCAN_PAGES_PER_READ`).
 - Server-side refusal fallbacks are on. If Claude's safety checks decline a page, Anthropic retries
   it on another Claude model in the same request. The model that answered is recorded on each

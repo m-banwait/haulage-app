@@ -56,13 +56,36 @@ export const fieldReadingSchema = z.object({
 });
 export type FieldReading = z.output<typeof fieldReadingSchema>;
 
+/**
+ * The AI reader lists the fields as entries (`{ field, text, value, legibility }`, see
+ * READING_JSON_SCHEMA); the test reader and older readings give one property per field. Both become
+ * one property per field here: a field not listed is blank, and the first entry for a field counts.
+ * A list with anything else in it is left as it is, so it fails the check below.
+ */
+function fieldsFromList(v: unknown): unknown {
+  if (!Array.isArray(v)) return v;
+  const known = new Set<string>(FIELD_KEYS);
+  const out: Record<string, unknown> = {};
+  for (const e of v) {
+    if (!e || typeof e !== "object" || Array.isArray(e)) return v;
+    const { field, ...reading } = e as Record<string, unknown>;
+    if (typeof field !== "string" || !known.has(field)) return v;
+    if (!(field in out)) out[field] = reading;
+  }
+  for (const k of FIELD_KEYS) out[k] ??= { text: null, value: null, legibility: "blank" };
+  return out;
+}
+
 export const readTicketSchema = z.object({
   pages: z.array(z.number().int().min(1).max(1000)).min(1).max(50),
   region: nullableText,
-  fields: z.object(
-    Object.fromEntries(FIELD_KEYS.map((k) => [k, fieldReadingSchema])) as {
-      [K in FieldKey]: typeof fieldReadingSchema;
-    },
+  fields: z.preprocess(
+    fieldsFromList,
+    z.object(
+      Object.fromEntries(FIELD_KEYS.map((k) => [k, fieldReadingSchema])) as {
+        [K in FieldKey]: typeof fieldReadingSchema;
+      },
+    ),
   ),
 });
 export type ReadTicket = z.output<typeof readTicketSchema>;
@@ -82,14 +105,18 @@ export const readingSchema = z.object({
 export type Reading = z.output<typeof readingSchema>;
 
 /**
- * The same shape as JSON Schema for structured output (no numeric or length limits there).
- * Every text is a plain string, and an empty string means "nothing there": the API allows at most
- * 16 fields that may be either a string or null, and a ticket has 19 fields with two texts each.
+ * The answer format for structured output, kept small enough for Anthropic to compile:
+ * - every text is a plain string, and an empty string means "nothing there" (the API allows at most
+ *   16 fields that may be either a string or null);
+ * - the fields of a ticket are a list of entries that name the field, not one property per field.
+ *   Nineteen copies of the same entry made the compiled format too large for the API.
+ * parseReading turns the list back into one reading per field.
  */
 const plainString = { type: "string" };
-const fieldJson = {
+const fieldEntryJson = {
   type: "object",
   properties: {
+    field: { type: "string", enum: FIELD_KEYS },
     text: { ...plainString, description: 'Exactly as written on the ticket, or "" when blank.' },
     value: {
       ...plainString,
@@ -98,7 +125,7 @@ const fieldJson = {
     },
     legibility: { type: "string", enum: ["clear", "unclear", "blank"] },
   },
-  required: ["text", "value", "legibility"],
+  required: ["field", "text", "value", "legibility"],
   additionalProperties: false,
 };
 
@@ -129,10 +156,9 @@ export const READING_JSON_SCHEMA = {
             description: 'Where the ticket is on its page, e.g. "whole page", "top half", "bottom left".',
           },
           fields: {
-            type: "object",
-            properties: Object.fromEntries(FIELD_KEYS.map((k) => [k, fieldJson])),
-            required: FIELD_KEYS,
-            additionalProperties: false,
+            type: "array",
+            description: "One entry for each field, in the order given in the instructions.",
+            items: fieldEntryJson,
           },
         },
         required: ["pages", "region", "fields"],
@@ -149,7 +175,7 @@ export const READER_SYSTEM = `You read scanned or photographed haulage work tick
 
 Rules:
 1. A ticket is one separately payable slip. A page can hold several tickets (two slips on one sheet): report each one separately. A ticket can continue onto the next page (front and back): list every page it is on.
-2. For every field give "text" exactly as written (keep spelling, abbreviations and number format) and "value" normalised: dates as YYYY-MM-DD, times as 24-hour HH:MM, numbers as plain decimals with a dot and no thousands separators or units. Use an empty string ("") for "value" when the field has no normalised form or you are not certain of it.
+2. "fields" lists every one of these fields once, in this order: ${FIELD_KEYS.join(", ")}. For each, give "field" (its name), "text" exactly as written (keep spelling, abbreviations and number format) and "value" normalised: dates as YYYY-MM-DD, times as 24-hour HH:MM, numbers as plain decimals with a dot and no thousands separators or units. Use an empty string ("") for "value" when the field has no normalised form or you are not certain of it.
 3. "legibility" is "clear" when you are sure, "unclear" when the writing is faint, smudged, overwritten, cut off or could be read more than one way, and "blank" when nothing is written (then "text" and "value" are empty strings).
 4. Never fill a field from other fields, from what is usual, or from another ticket. If the unit of a quantity is not written, leave quantity_unit blank. Copy units exactly as written ("T", "t", "tons", "tonnes", "MT", "hrs", "loads").
 5. A date that could be read two ways (for example 03/04/26) is "unclear"; still give your best value.

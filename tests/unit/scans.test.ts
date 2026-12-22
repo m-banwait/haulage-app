@@ -5,6 +5,7 @@ import {
   BLANK,
   FIELD_KEYS,
   parseReading,
+  READER_SYSTEM,
   READING_JSON_SCHEMA,
   type FieldReading,
   type Reading,
@@ -199,19 +200,54 @@ describe("the answer format sent to Anthropic", () => {
     });
   });
 
-  it("reads an empty string as nothing written", () => {
-    const fields = Object.fromEntries(
-      FIELD_KEYS.map((k) => [k, { text: "", value: "", legibility: "blank" }]),
-    );
-    fields.ticket_number = { text: " 1042 ", value: "", legibility: "clear" };
+  it("describes a ticket's fields once, as a list, so the compiled format stays small", () => {
+    // Nineteen copies of the same field description made Anthropic refuse the format as too large.
+    let objects = 0;
+    walk(READING_JSON_SCHEMA, (n) => {
+      if (n.type === "object") objects += 1;
+    });
+    expect(objects).toBe(4); // the answer, a page, a ticket, a field entry
+    const ticket = READING_JSON_SCHEMA.properties.tickets.items;
+    expect(ticket.properties.fields.type).toBe("array");
+    expect([...ticket.properties.fields.items.properties.field.enum]).toEqual(FIELD_KEYS);
+    expect(READER_SYSTEM).toContain(FIELD_KEYS.join(", "));
+  });
+
+  it("reads an empty string as nothing written, and a field left out as blank", () => {
     const r = parseReading({
       pages: [{ page: 1, content: "tickets", note: "" }],
-      tickets: [{ pages: [1], region: "", fields }],
+      tickets: [
+        {
+          pages: [1],
+          region: "",
+          fields: [
+            { field: "ticket_issuer", text: "", value: "", legibility: "blank" },
+            { field: "ticket_number", text: " 1042 ", value: "", legibility: "clear" },
+            // A second entry for the same field does not replace the first.
+            { field: "ticket_number", text: "9999", value: "9999", legibility: "clear" },
+          ],
+        },
+      ],
     });
     expect(r.pages[0]!.note).toBeNull();
     expect(r.tickets[0]!.region).toBeNull();
+    expect(r.tickets[0]!.fields.ticket_issuer).toEqual(BLANK);
     expect(r.tickets[0]!.fields.quantity).toEqual(BLANK);
     expect(r.tickets[0]!.fields.ticket_number).toEqual({ text: "1042", value: null, legibility: "clear" });
+    expect(Object.keys(r.tickets[0]!.fields).sort()).toEqual([...FIELD_KEYS].sort());
+  });
+
+  it("refuses a field list with a field it does not know, and still reads the older form", () => {
+    const ticket = (fields: unknown) => ({ pages: [], tickets: [{ pages: [1], region: "", fields }] });
+    expect(() =>
+      parseReading(ticket([{ field: "price", text: "$90", value: "90", legibility: "clear" }])),
+    ).toThrow();
+    expect(() => parseReading(ticket(["ticket_number"]))).toThrow();
+    const older: Record<string, FieldReading> = Object.fromEntries(
+      FIELD_KEYS.map((k) => [k, { text: null, value: null, legibility: "blank" }]),
+    );
+    older.truck_number = { text: "08", value: "08", legibility: "clear" };
+    expect(parseReading(ticket(older)).tickets[0]!.fields.truck_number.text).toBe("08");
   });
 });
 
