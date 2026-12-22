@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { setCompanyLogo } from "@/domain/companies";
 import { ctxFor } from "@/domain/ctx";
 import { getCustomer } from "@/domain/directory";
 import { addCustomerRate, addPayeeRate, listCustomerRates } from "@/domain/rates";
@@ -14,6 +15,7 @@ import {
 } from "@/domain/workslips";
 import { findGaps } from "@/lib/taxCalendar";
 import { resetDemo } from "@/demo/seed";
+import { fileFrom, solidPng } from "../images";
 import { db, fleet, join, newCompany, newUser, sql, submitted, ticket } from "./helpers";
 
 describe("company separation (F01)", async () => {
@@ -171,10 +173,24 @@ describe("demo reset (only the demo company)", async () => {
   const f = await fleet(real.ctx);
   const ws = await createWorkslip(real.ctx, ticket(f, f.own07, "2026-02-02"));
 
-  it("recreates the demo company and leaves other companies untouched", async () => {
+  it("recreates the demo company (even with a logo set) and leaves other companies untouched", async () => {
     const firstDemo = await resetDemo();
+    const demoAdmin = await db().one<{ user_id: string }>(sql`
+      SELECT m.user_id FROM membership m
+      JOIN membership_role r ON r.membership_id = m.id AND r.role = 'administrator'
+      WHERE m.company_id = ${firstDemo} LIMIT 1`);
+    const demoCtx = await ctxFor(db(), demoAdmin.user_id, firstDemo);
+    await setCompanyLogo(
+      demoCtx,
+      "light",
+      fileFrom(solidPng(60, 20, [200, 30, 30, 255]), "demo.png", "image/png"),
+    );
     const secondDemo = await resetDemo();
     expect(secondDemo).not.toBe(firstDemo);
+    const fresh = await db().one<{ logo_file_id: string | null }>(
+      sql`SELECT logo_file_id FROM company WHERE id = ${secondDemo}`,
+    );
+    expect(fresh.logo_file_id).toBeNull();
     const demos = await db().one<{ n: number }>(sql`SELECT count(*)::int AS n FROM company WHERE is_demo`);
     expect(demos.n).toBe(1);
     expect((await getWorkslip(real.ctx, ws.id)).id).toBe(ws.id);

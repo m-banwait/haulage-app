@@ -1,6 +1,6 @@
 "use server";
 
-import { updateCompany } from "@/domain/companies";
+import { removeCompanyLogo, setCompanyLogo, updateCompany } from "@/domain/companies";
 import {
   createJob,
   createMaterial,
@@ -12,7 +12,7 @@ import {
 } from "@/domain/operations";
 import { addCustomerRate, addPayeeRate } from "@/domain/rates";
 import { addMember, resetMemberPassword, setMemberStatus, updateMemberRoles } from "@/domain/users";
-import { act, formObject, requestKeyOf, type ActionResult } from "@/server/action";
+import { act, fileOf, formObject, requestKeyOf, type ActionResult } from "@/server/action";
 import { validation } from "@/server/errors";
 
 function idOf(fd: FormData): string {
@@ -29,6 +29,28 @@ export async function updateCompanyAction(fd: FormData): Promise<ActionResult> {
   return act(async (ctx) => {
     await updateCompany(ctx, { ...formObject(fd), revision: fd.get("revision") });
     return { ok: true, message: "Company details saved." };
+  });
+}
+
+/** One form per logo: its Upload button sets the logo, its Remove button stops using it. */
+export async function companyLogoAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const which = fd.get("variant") === "dark" ? "Dark-theme logo" : "Logo";
+    if (fd.get("intent") === "remove") {
+      const r = await removeCompanyLogo(ctx, fd.get("variant"));
+      return {
+        ok: true,
+        message: r.removed ? `${which} removed.` : `There was no ${which.toLowerCase()} to remove.`,
+      };
+    }
+    const r = await setCompanyLogo(ctx, fd.get("variant"), fileOf(fd));
+    return {
+      ok: true,
+      message:
+        r.variant === "dark"
+          ? "Dark-theme logo saved. The menu shows it when the Dark theme is on."
+          : "Logo saved. It now shows at the top of the menu for everyone in this company.",
+    };
   });
 }
 

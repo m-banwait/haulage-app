@@ -77,6 +77,10 @@ export async function deleteDemoCompany(): Promise<boolean> {
       "audit_event",
       "membership",
     ];
+    // The logo points at a stored file, so let go of it before the files are removed.
+    await tx.exec(
+      sql`UPDATE company SET logo_file_id = NULL, logo_dark_file_id = NULL WHERE id = ${id} AND is_demo`,
+    );
     for (const t of tables) await tx.exec(sql`DELETE FROM ${sql.raw(t)} WHERE company_id = ${id}`);
     await tx.exec(sql`DELETE FROM company WHERE id = ${id} AND is_demo`);
   });

@@ -2,8 +2,9 @@ import { z } from "zod";
 import { sql, withTx, type Db } from "@/lib/db";
 import { audit, diff } from "@/server/audit";
 import { requirePermission, type Ctx } from "@/server/context";
-import { conflict, forbidden, notFound } from "@/server/errors";
+import { conflict, forbidden, notFound, validation } from "@/server/errors";
 import { onceForRequest } from "@/server/idempotency";
+import { prepareUpload, writeStoredFile, type UploadRule } from "@/server/storage";
 import { optText, parseInput, reqText, revisionField } from "@/server/validation";
 
 export const TIMEZONES = [
@@ -143,12 +144,14 @@ export interface CompanyDetails {
   currency: string;
   timezone: string;
   revision: number;
+  logo_file_id: string | null;
+  logo_dark_file_id: string | null;
 }
 
 export async function getCompany(tx: Db, ctx: Ctx): Promise<CompanyDetails> {
   const row = await tx.maybeOne<CompanyDetails>(sql`
     SELECT id, legal_name, trade_name, is_demo, address_line1, address_line2, city, province, postal_code,
-           phone, email, currency, timezone, revision
+           phone, email, currency, timezone, revision, logo_file_id, logo_dark_file_id
     FROM company WHERE id = ${ctx.companyId}`);
   if (!row) throw notFound("Company");
   return row;
@@ -181,4 +184,107 @@ export async function updateCompany(ctx: Ctx, input: CompanyInput & { revision: 
       details: diff(before as unknown as Record<string, unknown>, fields),
     });
   });
+}
+
+// ----------------------------------------------------------------- Logo
+
+export type LogoVariant = "light" | "dark";
+
+/** PNG or JPEG: every browser shows them, and invoice PDFs can embed them later. */
+export const LOGO_RULE: UploadRule = {
+  types: ["image/png", "image/jpeg"],
+  typesLabel: "PNG or JPEG",
+  maxBytes: 2 * 1024 * 1024,
+  maxLabel: "2 MB",
+};
+
+const LOGO_COLUMN: Record<LogoVariant, string> = { light: "logo_file_id", dark: "logo_dark_file_id" };
+
+function logoVariant(v: unknown): LogoVariant {
+  if (v === "light" || v === "dark") return v;
+  throw validation("Choose which logo to change.");
+}
+
+/**
+ * Sets the company's main logo ("light") or its Dark-theme version ("dark").
+ * Only Administrators. The replaced file is kept for the change history. Company details keep
+ * their revision, so a logo change never blocks someone saving the address at the same time.
+ */
+export async function setCompanyLogo(
+  ctx: Ctx,
+  variantInput: unknown,
+  file: File | null,
+): Promise<{ fileId: string; variant: LogoVariant }> {
+  requirePermission(ctx, "company.configure");
+  const variant = logoVariant(variantInput);
+  if (!file) {
+    throw validation("Choose a logo file first.", { file: `Choose a ${LOGO_RULE.typesLabel} file.` });
+  }
+  const prepared = await prepareUpload(ctx.companyId, file, LOGO_RULE);
+  const column = sql.raw(LOGO_COLUMN[variant]);
+  return withTx(async (tx) => {
+    const before = await tx.maybeOne<{ old: string | null }>(sql`
+      SELECT ${column} AS old FROM company WHERE id = ${ctx.companyId} FOR UPDATE`);
+    if (!before) throw notFound("Company");
+    await tx.exec(sql`
+      INSERT INTO stored_file (id, company_id, storage_key, original_name, content_type, size_bytes, sha256, uploaded_by)
+      VALUES (${prepared.fileId}, ${ctx.companyId}, ${prepared.storageKey}, ${prepared.originalName},
+              ${prepared.contentType}, ${prepared.sizeBytes}, ${prepared.sha256}, ${ctx.userId})`);
+    await tx.exec(sql`
+      UPDATE company SET ${column} = ${prepared.fileId}, updated_at = now(), updated_by = ${ctx.userId}
+      WHERE id = ${ctx.companyId}`);
+    await audit(tx, {
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      operation: "company.logo_set",
+      entityType: "company",
+      entityId: ctx.companyId,
+      details: {
+        variant,
+        file: prepared.originalName,
+        file_id: prepared.fileId,
+        replaced_file_id: before.old,
+      },
+    });
+    await writeStoredFile(prepared.storageKey, prepared.bytes);
+    return { fileId: prepared.fileId, variant };
+  });
+}
+
+/** Stops using a logo. The file itself stays for the change history. */
+export async function removeCompanyLogo(ctx: Ctx, variantInput: unknown): Promise<{ removed: boolean }> {
+  requirePermission(ctx, "company.configure");
+  const variant = logoVariant(variantInput);
+  const column = sql.raw(LOGO_COLUMN[variant]);
+  return withTx(async (tx) => {
+    const before = await tx.maybeOne<{ old: string | null }>(sql`
+      SELECT ${column} AS old FROM company WHERE id = ${ctx.companyId} FOR UPDATE`);
+    if (!before) throw notFound("Company");
+    if (!before.old) return { removed: false };
+    await tx.exec(sql`
+      UPDATE company SET ${column} = NULL, updated_at = now(), updated_by = ${ctx.userId}
+      WHERE id = ${ctx.companyId}`);
+    await audit(tx, {
+      companyId: ctx.companyId,
+      actorUserId: ctx.userId,
+      operation: "company.logo_removed",
+      entityType: "company",
+      entityId: ctx.companyId,
+      details: { variant, file_id: before.old },
+    });
+    return { removed: true };
+  });
+}
+
+/** A logo file of the company in use, but only while it is that company's current logo. */
+export async function getCompanyLogoFile(
+  tx: Db,
+  ctx: Ctx,
+  fileId: string,
+): Promise<{ storage_key: string; content_type: string } | null> {
+  return tx.maybeOne<{ storage_key: string; content_type: string }>(sql`
+    SELECT f.storage_key, f.content_type
+    FROM company c
+    JOIN stored_file f ON f.company_id = c.id AND f.id IN (c.logo_file_id, c.logo_dark_file_id)
+    WHERE c.id = ${ctx.companyId} AND f.id = ${fileId}`);
 }

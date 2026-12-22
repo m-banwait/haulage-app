@@ -46,17 +46,31 @@ export interface PreparedFile {
   bytes: Buffer;
 }
 
+/** A narrower rule than evidence uploads, e.g. company logos. */
+export interface UploadRule {
+  types: string[];
+  /** Shown in the error, e.g. "PNG or JPEG". */
+  typesLabel: string;
+  maxBytes: number;
+  /** Shown in the error, e.g. "2 MB". */
+  maxLabel: string;
+}
+
 /** Validates size and the actual file type (by content, not by name). */
-export async function prepareUpload(companyId: string, file: File): Promise<PreparedFile> {
+export async function prepareUpload(companyId: string, file: File, rule?: UploadRule): Promise<PreparedFile> {
   if (file.size === 0) throw validation("The file is empty.", { file: "The file is empty." });
-  if (file.size > maxUploadBytes()) {
-    const msg = `Files can be up to ${process.env.MAX_UPLOAD_MB ?? 15} MB.`;
+  const maxBytes = rule?.maxBytes ?? maxUploadBytes();
+  if (file.size > maxBytes) {
+    const msg = `Files can be up to ${rule?.maxLabel ?? `${process.env.MAX_UPLOAD_MB ?? 15} MB`}.`;
     throw validation(msg, { file: msg });
   }
   const bytes = Buffer.from(await file.arrayBuffer());
   const detected = await fileTypeFromBuffer(bytes);
-  if (!detected || !ALLOWED[detected.mime]) {
-    const msg = `Only ${ALLOWED_UPLOAD_LABEL} files can be attached.`;
+  const allowed = rule
+    ? rule.types.includes(detected?.mime ?? "")
+    : Boolean(detected && ALLOWED[detected.mime]);
+  if (!detected || !allowed) {
+    const msg = `Only ${rule?.typesLabel ?? ALLOWED_UPLOAD_LABEL} files can be ${rule ? "used" : "attached"}.`;
     throw validation(msg, { file: msg });
   }
   const fileId = randomUUID();

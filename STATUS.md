@@ -1,6 +1,7 @@
 # Implementation status
 
 **Current target: v0.1 — company setup and manual entry.** Built and checked on 21 December 2026.
+Since then, added on request: full use of wide and ultrawide screens, and a company logo.
 v0.2 (invoicing) has not started.
 
 Evidence for every row below:
@@ -10,9 +11,9 @@ Evidence for every row below:
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 55 pass |
+| Unit and database tests (`npm test`) | 62 pass |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 14 pass |
+| Browser tests (`npm run e2e`) | 16 pass |
 | Docker (`docker compose up -d --build`) | Healthy; sign-in, main pages and a demo attachment checked on port 3000; came back by itself after a computer restart |
 | AWS plan (`terraform validate`) | Pass for staging and production; not applied |
 
@@ -38,6 +39,8 @@ Test files:
 | **Reports (§5, v0.1)** | Quantities by unit, review backlog, duplicate decisions, tax setup summary, missing-setup report | `src/domain/reports.ts`, `/reports` | Register and export tests | None |
 | **C01** | Local app and PostgreSQL, container build, automated tests, AWS staging plan | `docker-compose.yml`, `Dockerfile`, `.github/workflows/`, `infra/terraform/` | The checks listed above; `terraform fmt` and `terraform validate` pass for staging and production (Terraform 1.17.3, run in its Docker image) | The plan has never been applied: nothing exists in AWS. Applying it needs your AWS account and your go-ahead. |
 | **UI01** | Shell, navigation groups, company switcher, slash-key search, Light/Dark/System, fields, status badges, sortable tables, totals, empty and permission states | `src/app/globals.css`, `src/components/*`, `src/app/(app)/layout.tsx` | `tests/e2e/appearance.spec.ts` (see the next list) | See the next list |
+
+| **Company logo** (added on request) | Administrators upload a main logo and an optional Dark-theme version; the menu shows the logo of the company in use | `0005_company_logo.sql`, `src/domain/companies.ts`, `/api/logo/[fileId]`, Settings → Company details | `logo.test.ts` (7 tests: file type and size, permissions, other companies, history kept); demo reset with a logo; e2e `logo.spec.ts` (menu, Dark theme, narrow menu, accessibility, removal) | Invoices will use the logo once invoicing arrives in v0.2 |
 
 What `appearance.spec.ts` checks:
 

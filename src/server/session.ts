@@ -18,6 +18,9 @@ export interface MembershipSummary {
   isDemo: boolean;
   timezone: string;
   roles: RoleKey[];
+  /** The company logo for the menu, and its optional Dark-theme version. */
+  logoFileId: string | null;
+  logoDarkFileId: string | null;
 }
 
 export interface Viewer {
@@ -55,9 +58,12 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
       trade_name: string | null;
       is_demo: boolean;
       timezone: string;
+      logo_file_id: string | null;
+      logo_dark_file_id: string | null;
       roles: string[];
     }>(sql`
       SELECT c.id AS company_id, c.legal_name, c.trade_name, c.is_demo, c.timezone,
+             c.logo_file_id, c.logo_dark_file_id,
              coalesce(array_agg(r.role) FILTER (WHERE r.role IS NOT NULL), '{}') AS roles
       FROM membership m
       JOIN company c ON c.id = m.company_id AND c.status = 'active'
@@ -76,6 +82,8 @@ export const getViewer = cache(async (): Promise<Viewer | null> => {
     isDemo: r.is_demo,
     timezone: r.timezone,
     roles: r.roles.filter(isRoleKey),
+    logoFileId: r.logo_file_id,
+    logoDarkFileId: r.logo_dark_file_id,
   }));
   const cookieCompany = (await cookies()).get(COMPANY_COOKIE)?.value;
   const active =

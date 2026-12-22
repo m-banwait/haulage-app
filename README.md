@@ -81,6 +81,7 @@ touches any other company. The database itself refuses to delete a company that 
    the sign-in page, so this account should not stay in your real company.
 7. Follow the setup checklist on the **Overview**. It covers the GST/HST account and filing method,
    people, customers, drivers and brokers, trucks and rates.
+8. Add your logo: **Settings → Company details → Logo**. See the next section.
 
 Your real company's records live in the same database as the demo. They stay separate, and a demo
 reset never touches them.
@@ -88,12 +89,28 @@ reset never touches them.
 When you no longer need the demo sign-in hint on the sign-in page, delete the line
 `SHOW_DEMO_LOGIN: "true"` in `docker-compose.yml`. Then run `docker compose up -d`.
 
+## Add your company logo
+
+Only Administrators can do this. Each company has its own logo.
+
+1. Make your logo file. It must be a **PNG or JPEG** of 2 MB or less. A wide logo with a
+   transparent background looks best.
+2. Open **Settings → Company details** and scroll down to **Logo**.
+3. Under **Main logo**, choose **Choose File**, pick your file, then choose **Upload logo**.
+   The logo appears at the top of the menu straight away, for everyone in your company.
+4. Optional: if your logo is dark, upload a white or light-coloured version under
+   **Dark-theme version**. People who use the Dark theme see that one instead. Without it, the
+   main logo is shown on a white panel so it stays readable.
+
+To change the logo, upload a new file with **Replace logo**. To go back to the standard truck mark,
+choose **Remove logo**. Logos are saved with your attachments and included in backups.
+
 ## Where the data is
 
 Docker keeps the data in two storage areas, called volumes, on this computer:
 
 - `haulage_pgdata` holds the database;
-- `haulage_files` holds attached photos and PDFs.
+- `haulage_files` holds attached photos and PDFs, and company logos.
 
 Both survive stopping, restarting and rebooting the computer.
 

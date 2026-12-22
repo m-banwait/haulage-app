@@ -70,5 +70,18 @@ are reversible defaults. Tell me if any should change.
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The
   accent is #0084DD, buttons with white text use #0069B4, and the font is Inter.
+- **Company logo** (added on request, 21 December 2026). Each company can upload its own logo in
+  Settings → Company details. Only Administrators can change it.
+  - Only PNG or JPEG files up to 2 MB are accepted, checked by the file's content, not its name.
+    SVG is refused because an SVG file can carry scripts. PNG and JPEG also fit into invoice PDFs
+    later.
+  - An optional Dark-theme version is shown when someone uses the Dark theme. Without it, the main
+    logo sits on a white panel so dark artwork stays readable.
+  - On screens 1024–1279 px wide the menu shows icons only, and the logo shrinks to fit that narrow
+    column.
+  - A replaced or removed logo file is kept for the change history, like removed attachments.
+  - Changing the logo does not count as editing the company details, so it never blocks someone
+    saving the address at the same moment.
+  - A demo reset removes the demo company's logo along with its other data.
 - Billing (invoices, receipts, bills) is hidden from the navigation until v0.2–v0.4. Overview shows
   work counts only, as the workplan says for v0.1.

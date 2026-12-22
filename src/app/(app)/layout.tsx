@@ -36,14 +36,31 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
         ).n
       : 0;
 
+  const active = viewer.active;
   const sidebar = (
     <>
-      <Link href="/" className="brand" aria-label="Haulage — Overview">
-        <span className="brand-mark" aria-hidden>
-          <Truck size={18} />
-        </span>
-        <span className="brand-name">Haulage</span>
-      </Link>
+      {active?.logoFileId ? (
+        <Link href="/" className="brand brand-has-logo" aria-label={`${active.companyName} — Overview`}>
+          {/* A plain img: the logo comes from a signed-in route the image optimiser cannot reach. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            className={`brand-logo brand-logo-main${active.logoDarkFileId ? " has-dark-version" : ""}`}
+            src={`/api/logo/${active.logoFileId}`}
+            alt=""
+          />
+          {active.logoDarkFileId ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img className="brand-logo brand-logo-dark" src={`/api/logo/${active.logoDarkFileId}`} alt="" />
+          ) : null}
+        </Link>
+      ) : (
+        <Link href="/" className="brand" aria-label="Haulage — Overview">
+          <span className="brand-mark" aria-hidden>
+            <Truck size={18} />
+          </span>
+          <span className="brand-name">Haulage</span>
+        </Link>
+      )}
       {ctx ? (
         <>
           <nav className="nav-group" aria-labelledby="nav-workspace">

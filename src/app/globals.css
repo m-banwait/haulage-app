@@ -223,6 +223,99 @@ p {
   color: var(--btn-fg);
   flex: none;
 }
+
+/* A company's own logo in place of the standard mark (Settings → Company details). */
+.brand.brand-has-logo {
+  padding: 2px 4px 8px;
+  min-height: 44px;
+}
+.brand-logo {
+  display: block;
+  max-width: 100%;
+  max-height: 56px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
+.brand-logo-dark {
+  display: none;
+}
+/* Dark theme: the Dark-theme version when there is one, otherwise the main logo on a white panel
+   so dark lettering stays readable. */
+:root[data-theme="dark"] .brand-logo-main:not(.has-dark-version),
+.logo-on-panel {
+  background: #ffffff;
+  padding: 6px 8px;
+  border-radius: 8px;
+}
+:root[data-theme="dark"] .brand-logo-main.has-dark-version {
+  display: none;
+}
+:root[data-theme="dark"] .brand-logo-dark {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-theme-choice="system"]:not([data-theme]) .brand-logo-main:not(.has-dark-version) {
+    background: #ffffff;
+    padding: 6px 8px;
+    border-radius: 8px;
+  }
+  :root[data-theme-choice="system"]:not([data-theme]) .brand-logo-main.has-dark-version {
+    display: none;
+  }
+  :root[data-theme-choice="system"]:not([data-theme]) .brand-logo-dark {
+    display: block;
+  }
+}
+/* Icon-only menu (1024–1279 px wide): the logo shrinks to fit the narrow rail. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  .brand.brand-has-logo {
+    padding: 2px 0 8px;
+  }
+  .brand-logo {
+    max-height: 40px;
+  }
+  :root[data-theme="dark"] .brand-logo-main:not(.has-dark-version) {
+    padding: 3px;
+    border-radius: 6px;
+  }
+}
+
+.logo-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.logo-preview {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--divider);
+}
+/* Fixed colours: each preview shows the menu as it looks in that theme, whatever theme is on now. */
+.logo-preview-light {
+  background: #ffffff;
+}
+.logo-preview-light .meta {
+  color: #52657c;
+}
+.logo-preview-dark {
+  background: #0d1a29;
+}
+.logo-preview-dark .meta {
+  color: #a4b6ca;
+}
+.logo-preview img {
+  display: block;
+  max-width: min(100%, 194px);
+  max-height: 56px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+}
 .nav-group {
   display: flex;
   flex-direction: column;

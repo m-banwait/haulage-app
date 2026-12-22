@@ -435,11 +435,14 @@ export function FileField({
   label,
   hint,
   className,
+  accept = "application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif",
 }: {
   name?: string;
   label: ReactNode;
   hint?: ReactNode;
   className?: string;
+  /** Which files the picker offers. The server still checks the real file type. */
+  accept?: string;
 }) {
   const ids = useFieldIds(name);
   return (
@@ -448,7 +451,7 @@ export function FileField({
         id={ids.id}
         name={name}
         type="file"
-        accept="application/pdf,image/jpeg,image/png,image/webp,image/heic,image/heif,.pdf,.jpg,.jpeg,.png,.webp,.heic,.heif"
+        accept={accept}
         aria-invalid={Boolean(ids.error) || undefined}
         aria-describedby={describedBy(ids, hint, Boolean(ids.error))}
       />
