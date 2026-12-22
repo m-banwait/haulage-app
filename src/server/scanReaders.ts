@@ -214,7 +214,11 @@ function toReaderError(err: unknown): ReaderError {
   if (err instanceof Anthropic.RateLimitError)
     return new ReaderError("The reading service is busy (rate limit). It will try again.", "rate", true);
   if (err instanceof Anthropic.BadRequestError)
-    return new ReaderError(`The reading service refused the file: ${err.message}`, "bad_request", false);
+    return new ReaderError(
+      `Anthropic did not accept the reading request: ${err.message}`,
+      "bad_request",
+      false,
+    );
   if (err instanceof Anthropic.APIConnectionError || err instanceof Anthropic.InternalServerError)
     return new ReaderError(
       "The reading service could not be reached. It will try again.",

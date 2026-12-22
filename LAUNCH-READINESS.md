@@ -97,5 +97,5 @@ Going live does not depend on it. Scans can always be split and typed in by hand
       with two tickets, and one already typed in. Compare every draft with its image, then look at
       **Reports → Scanning** for how many suggestions were kept and what it cost.
 
-Automated so far, with made-up tickets and a test reader: 303 unit and database tests and 62
+Automated so far, with made-up tickets and a test reader: 306 unit and database tests and 62
 browser tests pass at v1.1.

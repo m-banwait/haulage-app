@@ -42,6 +42,8 @@ export const FIELD_KIND = Object.fromEntries(SCAN_FIELDS.map((f) => [f.key, f.ki
   FieldKind
 >;
 
+// The AI reader writes an empty string for "nothing there" (see READING_JSON_SCHEMA); the test
+// reader and older readings use null. Both become null here.
 const nullableText = z
   .string()
   .nullable()
@@ -79,16 +81,20 @@ export const readingSchema = z.object({
 });
 export type Reading = z.output<typeof readingSchema>;
 
-/** The same shape as JSON Schema for structured output (no numeric or length limits there). */
-const nullableString = { anyOf: [{ type: "string" }, { type: "null" }] };
+/**
+ * The same shape as JSON Schema for structured output (no numeric or length limits there).
+ * Every text is a plain string, and an empty string means "nothing there": the API allows at most
+ * 16 fields that may be either a string or null, and a ticket has 19 fields with two texts each.
+ */
+const plainString = { type: "string" };
 const fieldJson = {
   type: "object",
   properties: {
-    text: { ...nullableString, description: "Exactly as written on the ticket, or null when blank." },
+    text: { ...plainString, description: 'Exactly as written on the ticket, or "" when blank.' },
     value: {
-      ...nullableString,
+      ...plainString,
       description:
-        "Normalised: dates YYYY-MM-DD, times 24-hour HH:MM, numbers as plain decimals. Null when there is no certain normalised form.",
+        'Normalised: dates YYYY-MM-DD, times 24-hour HH:MM, numbers as plain decimals. "" when there is no certain normalised form.',
     },
     legibility: { type: "string", enum: ["clear", "unclear", "blank"] },
   },
@@ -106,7 +112,7 @@ export const READING_JSON_SCHEMA = {
         properties: {
           page: { type: "integer" },
           content: { type: "string", enum: ["tickets", "blank", "not_a_ticket"] },
-          note: nullableString,
+          note: { ...plainString, description: 'A short note when useful, otherwise "".' },
         },
         required: ["page", "content", "note"],
         additionalProperties: false,
@@ -119,7 +125,7 @@ export const READING_JSON_SCHEMA = {
         properties: {
           pages: { type: "array", items: { type: "integer" } },
           region: {
-            ...nullableString,
+            ...plainString,
             description: 'Where the ticket is on its page, e.g. "whole page", "top half", "bottom left".',
           },
           fields: {
@@ -143,14 +149,14 @@ export const READER_SYSTEM = `You read scanned or photographed haulage work tick
 
 Rules:
 1. A ticket is one separately payable slip. A page can hold several tickets (two slips on one sheet): report each one separately. A ticket can continue onto the next page (front and back): list every page it is on.
-2. For every field give "text" exactly as written (keep spelling, abbreviations and number format) and "value" normalised: dates as YYYY-MM-DD, times as 24-hour HH:MM, numbers as plain decimals with a dot and no thousands separators or units. Use null for "value" when the field has no normalised form or you are not certain of it.
-3. "legibility" is "clear" when you are sure, "unclear" when the writing is faint, smudged, overwritten, cut off or could be read more than one way, and "blank" when nothing is written (then "text" and "value" are null).
+2. For every field give "text" exactly as written (keep spelling, abbreviations and number format) and "value" normalised: dates as YYYY-MM-DD, times as 24-hour HH:MM, numbers as plain decimals with a dot and no thousands separators or units. Use an empty string ("") for "value" when the field has no normalised form or you are not certain of it.
+3. "legibility" is "clear" when you are sure, "unclear" when the writing is faint, smudged, overwritten, cut off or could be read more than one way, and "blank" when nothing is written (then "text" and "value" are empty strings).
 4. Never fill a field from other fields, from what is usual, or from another ticket. If the unit of a quantity is not written, leave quantity_unit blank. Copy units exactly as written ("T", "t", "tons", "tonnes", "MT", "hrs", "loads").
 5. A date that could be read two ways (for example 03/04/26) is "unclear"; still give your best value.
 6. Do not report prices, rates, dollar amounts, money totals or signatures.
 7. "quantity" is the amount the work is billed by as written on the ticket: the net weight of a weighed load, the hours of timed work, or the number of loads. Give gross_weight and tare_weight only when they are written.
 8. ticket_issuer is the business that issued the ticket (usually printed at the top). customer is who the work was done for, when written. truck_number is the truck or unit number. driver_name and driver_number are as written by or for the driver.
-9. In "pages", list every page of the document with what it holds: "tickets", "blank", or "not_a_ticket" (for example a cover sheet), with a short note when useful.
+9. In "pages", list every page of the document with what it holds: "tickets", "blank", or "not_a_ticket" (for example a cover sheet), with a short note when useful (otherwise an empty string).
 Number pages from 1 within the document you are given.`;
 
 /** The two readers get the same rules and slightly different working orders, and never see each other's answer. */

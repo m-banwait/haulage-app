@@ -23,7 +23,7 @@ Evidence for every row below, as of v1.1:
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 303 pass (48 of them for v1.1: 19 in `tests/unit/scans.test.ts`, 5 in `tests/unit/secrets.test.ts`, 24 in `tests/integration/scans.test.ts`) |
+| Unit and database tests (`npm test`) | 306 pass (51 of them for v1.1: 22 in `tests/unit/scans.test.ts`, 5 in `tests/unit/secrets.test.ts`, 24 in `tests/integration/scans.test.ts`) |
 | Production build (`npm run build`) | Pass |
 | Browser tests (`npm run e2e`) | 62 pass (5 of them for v1.1, in `scans.spec.ts`). The browser tests start a scan worker with the test reader; it reads with the API key entered in the browser. |
 | Docker (`docker compose up -d --build`) | At v1.1, on this computer: backup taken first (`haulage-20261222-212306`) and the v1.0 image kept as `haulage-app:previous`; database change 0013 applied by itself; the demo company's workslips, invoices (with their tax), receipts, bills and change history counted before and after, and unchanged; the new `worker` container runs and reports that it has no API key; a new backup taken with v1.1 (`haulage-20261222-215030`) passed the restore check (10 of 10 files, 301 change-history entries); the Overview, Workslips, Scans, Scan or upload tickets, Settings → Scanning, Reports → Scanning, Settings → Backups and restore and New invoice pages load with no browser errors. With the API key change: backup `haulage-20261222-221610` first and the previous image kept as `haulage-app:previous`; database change 0014 applied by itself; the demo company's workslips, invoices, receipts and bills unchanged; the new `haulage_secrets` volume is readable only by the app's own user; the worker reads with each company's own key; backup `haulage-20261222-222356` passed the restore check (10 of 10 files, 302 change-history entries). |
@@ -65,6 +65,11 @@ Test files:
 - The browser tests no longer need a `.env.local` file to sign in.
 - **"Delivery recorded." on an invoice** could vanish the same way: the Record a delivery panel
   closed once the first delivery was saved. The panel now stays as the person left it.
+- **The first real reading was refused by Anthropic** ("too many parameters with union types"): the
+  answer format let 40 fields be either text or empty, and the API allows 16. Every field is now plain
+  text, with an empty string meaning nothing is written; the app still treats that as blank. A test
+  keeps the format within the limit. The message for a request Anthropic does not accept no longer
+  blames the file.
 - The paperclip that opens a ticket's scan in the invoice ticket picker has a 24 × 24 px
   target, as WCAG 2.2 asks.
 

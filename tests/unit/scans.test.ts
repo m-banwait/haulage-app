@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { canonical, combineReadings, compareField, offsetReading } from "@/domain/scanCompare";
 import { nameKey, unitCodeFor, unitKey } from "@/domain/scanMatching";
-import { BLANK, FIELD_KEYS, parseReading, type FieldReading, type Reading } from "@/domain/scanReading";
+import {
+  BLANK,
+  FIELD_KEYS,
+  parseReading,
+  READING_JSON_SCHEMA,
+  type FieldReading,
+  type Reading,
+} from "@/domain/scanReading";
 import { canonicalTicket } from "@/domain/scanWorker";
 import { pageGroupId, pagesLabel } from "@/domain/scans";
 import { parsePageGroups } from "@/server/scanFiles";
@@ -165,6 +172,46 @@ describe("splitting a PDF into tickets by hand", () => {
   it("recognises a ticket already drafted when a scan is read again", () => {
     expect(canonicalTicket([2, 1], "a-10")).toEqual({ pages: "1,2", number: "A10" });
     expect(canonicalTicket([1], null)).toEqual({ pages: "1", number: null });
+  });
+});
+
+describe("the answer format sent to Anthropic", () => {
+  type Node = Record<string, unknown>;
+  function walk(node: unknown, visit: (n: Node) => void) {
+    if (!node || typeof node !== "object") return;
+    visit(node as Node);
+    for (const v of Object.values(node)) walk(v, visit);
+  }
+
+  it("has no field that may be a string or null (the API allows at most 16)", () => {
+    let unions = 0;
+    walk(READING_JSON_SCHEMA, (n) => {
+      if ("anyOf" in n || "oneOf" in n || Array.isArray(n.type) || n.type === "null") unions += 1;
+    });
+    expect(unions).toBe(0);
+  });
+
+  it("requires every property and allows no others", () => {
+    walk(READING_JSON_SCHEMA, (n) => {
+      if (n.type !== "object") return;
+      expect(n.additionalProperties).toBe(false);
+      expect([...(n.required as string[])].sort()).toEqual(Object.keys(n.properties as Node).sort());
+    });
+  });
+
+  it("reads an empty string as nothing written", () => {
+    const fields = Object.fromEntries(
+      FIELD_KEYS.map((k) => [k, { text: "", value: "", legibility: "blank" }]),
+    );
+    fields.ticket_number = { text: " 1042 ", value: "", legibility: "clear" };
+    const r = parseReading({
+      pages: [{ page: 1, content: "tickets", note: "" }],
+      tickets: [{ pages: [1], region: "", fields }],
+    });
+    expect(r.pages[0]!.note).toBeNull();
+    expect(r.tickets[0]!.region).toBeNull();
+    expect(r.tickets[0]!.fields.quantity).toEqual(BLANK);
+    expect(r.tickets[0]!.fields.ticket_number).toEqual({ text: "1042", value: null, legibility: "clear" });
   });
 });
 
