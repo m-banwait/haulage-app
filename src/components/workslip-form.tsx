@@ -267,6 +267,7 @@ export function WorkslipForm({
   workslipId,
   revision,
   today,
+  afterSave,
 }: {
   action: FormAction;
   mode: "create" | "edit";
@@ -276,6 +277,8 @@ export function WorkslipForm({
   workslipId?: string;
   revision?: number;
   today: string;
+  /** v1.1: where to go after saving (the next scanned ticket), instead of the workslip page. */
+  afterSave?: { href: string; label: string };
 }) {
   const [serviceDate, setServiceDate] = useState(values.service_date ?? today);
   const [truckId, setTruckId] = useState(values.truck_id ?? "");
@@ -360,6 +363,7 @@ export function WorkslipForm({
     >
       {workslipId ? <input type="hidden" name="id" value={workslipId} /> : null}
       {revision !== undefined ? <input type="hidden" name="revision" value={revision} /> : null}
+      {afterSave ? <input type="hidden" name="after_save" value={afterSave.href} /> : null}
 
       <fieldset className="form-section">
         <legend>Ticket</legend>
@@ -628,7 +632,10 @@ export function WorkslipForm({
         <SubmitButton name="intent" value="draft" variant="secondary">
           Save draft
         </SubmitButton>
-        <span className="meta">A draft can be incomplete. Approval needs every required field.</span>
+        <span className="meta">
+          {afterSave ? `Either button then opens ${afterSave.label}. ` : ""}A draft can be incomplete.
+          Approval needs every required field.
+        </span>
       </div>
     </ActionForm>
   );

@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { BillReports } from "@/components/bill-reports";
 import { FleetReportView } from "@/components/fleet-report";
 import { ReceiptReports } from "@/components/receipt-reports";
+import { ScanReports } from "@/components/scan-reports";
 import { canSeeBills } from "@/domain/payables";
 import {
   Badge,
@@ -43,6 +44,7 @@ const TABS = [
   { key: "invoicing", label: "Invoicing" },
   { key: "receipts", label: "Receipts and balances" },
   { key: "bills", label: "Bills and payees" },
+  { key: "scanning", label: "Scanning" },
   { key: "audit", label: "Audit history" },
 ] as const;
 
@@ -86,6 +88,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
       (t.key !== "invoicing" || can(ctx, "invoice.manage")) &&
       (t.key !== "receipts" || can(ctx, "receipt.post") || can(ctx, "receipt.reverse")) &&
       (t.key !== "bills" || canSeeBills(ctx)) &&
+      (t.key !== "scanning" || can(ctx, "workslip.enter")) &&
       (t.key !== "audit" || can(ctx, "audit.view")),
   );
   const tab: TabKey =
@@ -112,6 +115,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
       {tab === "invoicing" ? <Invoicing ctx={ctx} /> : null}
       {tab === "receipts" ? <ReceiptReports ctx={ctx} params={params} /> : null}
       {tab === "bills" ? <BillReports ctx={ctx} params={params} /> : null}
+      {tab === "scanning" ? <ScanReports ctx={ctx} params={params} /> : null}
     </>
   );
 }

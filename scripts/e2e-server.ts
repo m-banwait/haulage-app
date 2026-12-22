@@ -37,6 +37,8 @@ async function main() {
     DATABASE_URL: url,
     FILE_STORAGE_DIR: filesDir,
     BETTER_AUTH_URL: "http://localhost:3100",
+    // A test-only secret, so the browser tests do not depend on a .env.local file being present.
+    BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "e2e-only-secret-not-for-real-use-4b1d9e",
     SHOW_DEMO_LOGIN: "true",
     NODE_ENV: "production" as const,
   };
@@ -48,10 +50,25 @@ async function main() {
       stdio: "inherit",
     },
   );
-  const stop = () => child.kill();
+  // v1.1: the scan worker, with the test reader (answers come from the test PDFs themselves).
+  const worker = spawn(
+    process.execPath,
+    [path.resolve("node_modules/tsx/dist/cli.mjs"), "scripts/scan-worker.ts"],
+    {
+      env: { ...env, SCAN_READER: "fake", SCAN_POLL_MS: "500", SCAN_RETRY_SECONDS: "0,0" },
+      stdio: "inherit",
+    },
+  );
+  const stop = () => {
+    worker.kill();
+    child.kill();
+  };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  child.on("exit", (code) => process.exit(code ?? 0));
+  child.on("exit", (code) => {
+    worker.kill();
+    process.exit(code ?? 0);
+  });
 }
 
 main().catch((err) => {

@@ -83,7 +83,7 @@ export function TaxSummaryTable({ groups }: { groups: DocTaxGroup[] }) {
   if (groups.length === 0) return null;
   return (
     <div className="table-wrap">
-      <table>
+      <table className="dense">
         <caption className="sr-only">Sales and tax by treatment</caption>
         <thead>
           <tr>
@@ -124,7 +124,7 @@ export function LinesTable({
 }) {
   return (
     <div className="table-wrap">
-      <table>
+      <table className="dense">
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr>

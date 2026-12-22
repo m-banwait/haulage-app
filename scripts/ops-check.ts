@@ -21,6 +21,9 @@ async function main() {
   } else {
     line("Backups", "watched by AWS Backup and RDS alarms");
   }
+  if (s.scanning.ai_companies > 0) {
+    line("Scan worker", s.scanning.worker_running ? "running" : "NOT RUNNING");
+  }
   for (const c of s.companies) {
     line("Open financial exceptions", `${c.financial_exceptions} · ${c.company}${c.live ? " (live)" : ""}`);
   }

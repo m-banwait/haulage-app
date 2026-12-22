@@ -40,13 +40,15 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
         {rows.length === 0 ? (
           <EmptyState title="Nothing waiting for review">New submissions appear here.</EmptyState>
         ) : (
-          <div className="table-wrap tall">
-            <table>
+          <div className="table-wrap tall dense-wrap">
+            <table className="dense">
               <thead>
                 <tr>
                   <th scope="col">Workslip</th>
-                  <th scope="col">Service date</th>
-                  <th scope="col">Customer · job</th>
+                  <th scope="col">Ticket</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Customer</th>
+                  <th scope="col">Job</th>
                   <th scope="col">Truck</th>
                   <th scope="col">Driver or broker</th>
                   <th scope="col" className="num">
@@ -65,38 +67,40 @@ export default async function ReviewQueuePage({ searchParams }: { searchParams: 
                     <tr key={w.id}>
                       <td>
                         <Link href={`/workslips/${w.id}?from=review`}>{w.number}</Link>
-                        <div className="meta">{w.ticket_number ?? "No ticket number"}</div>
                       </td>
-                      <td className="nowrap">{w.service_date ? formatDate(w.service_date) : <Dash />}</td>
-                      <td>
+                      <td className="clip-sm" title={w.ticket_number ?? undefined}>
+                        {w.ticket_number ?? <span className="meta">None</span>}
+                      </td>
+                      <td>{w.service_date ? formatDate(w.service_date) : <Dash />}</td>
+                      <td className="clip" title={w.customer_name ?? undefined}>
                         <Dash value={w.customer_name} />
-                        <div className="meta">{w.job_name}</div>
+                      </td>
+                      <td className="clip-sm" title={w.job_name ?? undefined}>
+                        <Dash value={w.job_name} />
                       </td>
                       <td>{w.unit_number ?? <Dash />}</td>
-                      <td>
+                      <td className="clip" title={w.payee_name ?? undefined}>
                         <PayeeLabel type={w.assignment_type} name={w.payee_name} />
                       </td>
                       <td className="num">
                         {w.quantity ? formatQuantity(w.quantity, w.unit_code) : <Dash />}
                       </td>
-                      <td>
+                      <td
+                        className="clip-sm"
+                        title={`${w.created_by_name} · ${formatDateTime(w.created_at, ctx.timezone)}${s.revisionNo > 1 ? ` · edited, version ${s.revisionNo}` : ""}`}
+                      >
                         {w.created_by_name}
-                        <div className="meta">{formatDateTime(w.created_at, ctx.timezone)}</div>
-                        {s.revisionNo > 1 ? (
-                          <div className="meta">Edited · version {s.revisionNo}</div>
-                        ) : null}
+                        {s.revisionNo > 1 ? <span className="meta"> · v{s.revisionNo}</span> : null}
                       </td>
                       <td>
-                        <div className="stack" style={{ gap: 4 }}>
-                          {s.blockers.length === 0 ? <Badge tone="ok">✓ Ready</Badge> : null}
-                          {dupes ? (
-                            <Badge tone="warn">
-                              ! {dupes} possible duplicate{dupes > 1 ? "s" : ""}
-                            </Badge>
-                          ) : null}
-                          {other ? <Badge tone="warn">! {other} to resolve</Badge> : null}
-                          {w.hours_mismatch ? <Badge tone="warn">! Hours differ</Badge> : null}
-                        </div>
+                        {s.blockers.length === 0 ? <Badge tone="ok">✓ Ready</Badge> : null}
+                        {dupes ? (
+                          <Badge tone="warn">
+                            ! {dupes} possible duplicate{dupes > 1 ? "s" : ""}
+                          </Badge>
+                        ) : null}{" "}
+                        {other ? <Badge tone="warn">! {other} to resolve</Badge> : null}{" "}
+                        {w.hours_mismatch ? <Badge tone="warn">! Hours differ</Badge> : null}
                       </td>
                     </tr>
                   );

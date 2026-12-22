@@ -127,8 +127,8 @@ export function TicketPayTable({
   margin?: boolean;
 }) {
   return (
-    <div className="table-wrap tall">
-      <table>
+    <div className="table-wrap tall dense-wrap">
+      <table className="dense">
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
           <tr>

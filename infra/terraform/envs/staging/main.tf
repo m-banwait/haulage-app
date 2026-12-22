@@ -64,11 +64,14 @@ module "app" {
   alb_deletion_protection = false
 
   # Web: 1 task (var.web_desired_count), 0.5 vCPU / 1 GB.
-  web_desired_count  = var.web_desired_count
-  web_cpu            = 512
-  web_memory         = 1024
-  container_insights = false
-  log_retention_days = 30
+  web_desired_count = var.web_desired_count
+
+  # v1.1 scan worker: 0 tasks until the Anthropic key is set (infra/README.md).
+  worker_desired_count = var.worker_desired_count
+  web_cpu              = 512
+  web_memory           = 1024
+  container_insights   = false
+  log_retention_days   = 30
 
   # Database: smallest Graviton burstable class, single AZ.
   # db.t4g.micro max_connections is ~100: 1 task x 10 + rolling deploy + migration stays well below.

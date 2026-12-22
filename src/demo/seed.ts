@@ -60,6 +60,11 @@ export async function deleteDemoCompany(): Promise<boolean> {
   if (!id) return false;
   await withTx(async (tx) => {
     const tables = [
+      "scan_reading",
+      "scan_job",
+      "scan_ticket",
+      "scan_submission",
+      "scan_settings",
       "daily_reconciliation",
       "launch_signoff",
       "launch_owner",
@@ -126,6 +131,8 @@ export async function deleteDemoCompany(): Promise<boolean> {
       "audit_event",
       "membership",
     ];
+    // Scanned drafts point back at the scan they came from; let go of that link first.
+    await tx.exec(sql`UPDATE workslip SET scan_ticket_id = NULL WHERE company_id = ${id}`);
     // The logo points at a stored file, so let go of it before the files are removed.
     await tx.exec(
       sql`UPDATE company SET logo_file_id = NULL, logo_dark_file_id = NULL WHERE id = ${id} AND is_demo`,

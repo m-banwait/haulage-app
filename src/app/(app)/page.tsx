@@ -9,6 +9,7 @@ import { setupIssues } from "@/domain/tax";
 import { checklistVisibilityAction } from "@/app/actions/launch";
 import { ActionButton } from "@/components/forms";
 import { WeeklyChart } from "@/components/weekly-chart";
+import { MoneyTile, Sparkline, SplitBar } from "@/components/overview-viz";
 import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
 import {
   addMonths,
@@ -66,6 +67,43 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const range = `from=${start}&to=${end}`;
   const cutoffText = cutoff === today ? "today" : formatDate(cutoff);
   const totalWork = Object.values(stats.counts).reduce((a, b) => a + b, 0);
+  // v1.1 · Money first for people who see money (UI-PREVIEW page 1); work counts follow, compact.
+  const showMoney = Boolean(invoiced || money || balances.open || balances.draftBills);
+  const sparkTo = `13 weeks to ${cutoffText}`;
+  const billKind =
+    balances.draftBills && balances.draftBills.brokers > balances.draftBills.drivers ? "broker" : "driver";
+  const trucks = stats.trucksOwn + stats.trucksBrokered;
+  const fleetCard = (
+    <section className="card stack" aria-labelledby="fleet-h">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 id="fleet-h">Fleet on the job</h2>
+        <span className="meta">{formatMonth(month)}</span>
+      </div>
+      <p style={{ margin: 0 }}>
+        <span className="stat-value">{trucks}</span>{" "}
+        <span className="muted">truck{trucks === 1 ? "" : "s"} with approved work</span>
+      </p>
+      <SplitBar
+        label={`Trucks with approved work in ${formatMonth(month)}`}
+        parts={[
+          {
+            key: "own",
+            name: "My trucks",
+            value: stats.trucksOwn,
+            series: 1,
+            href: `/reports?tab=fleet&${range}`,
+          },
+          {
+            key: "brokered",
+            name: "Brokered",
+            value: stats.trucksBrokered,
+            series: 2,
+            href: `/reports?tab=fleet&${range}`,
+          },
+        ]}
+      />
+    </section>
+  );
 
   return (
     <>
@@ -123,73 +161,178 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         }
       />
 
-      <section aria-labelledby="work-counts" className="stack">
-        <h2 id="work-counts" className="sr-only">
-          Work counts
-        </h2>
-        <div className="grid grid-4">
-          <Stat
-            label="Workslips this month"
-            value={totalWork}
-            href={`/workslips?${range}`}
-            note="All statuses, by service date"
-          />
-          <Stat
-            label="Waiting for review"
-            value={stats.counts.in_review}
-            href={`/workslips?${range}&status=in_review`}
-            note={`${stats.counts.needs_correction} need correction · ${stats.counts.draft} drafts`}
-          />
-          <Stat
-            label="Approved"
-            value={stats.counts.approved}
-            href={`/workslips?${range}&status=approved`}
-            note={`${stats.counts.rejected} rejected`}
-          />
-          <Stat
-            label="Trucks working"
-            value={stats.trucksOwn + stats.trucksBrokered}
-            href={`/workslips?${range}&status=approved`}
-            note={`${stats.trucksOwn} own · ${stats.trucksBrokered} brokered (approved work)`}
-          />
-        </div>
-        <div className="grid grid-3">
-          <Stat
-            label="Approved hours"
-            value={formatQuantity(stats.hours, "h")}
-            note="Hourly work"
-            href={`/reports?tab=quantities&${range}`}
-          />
-          <Stat
-            label="Approved weight"
-            value={formatQuantity(stats.tonnes, "t")}
-            note="Tonnes (converted from the unit written)"
-            href={`/reports?tab=quantities&${range}`}
-          />
-          <Stat
-            label="Approved loads"
-            value={formatQuantity(stats.loads, "loads")}
-            note="Load counts"
-            href={`/reports?tab=quantities&${range}`}
-          />
-        </div>
-      </section>
+      {showMoney ? (
+        <section aria-labelledby="money-h" className="stack">
+          <h2 id="money-h" className="sr-only">
+            Money
+          </h2>
+          <div className="grid grid-4">
+            {invoiced ? (
+              <MoneyTile
+                label={`Invoiced in ${formatMonth(month)}`}
+                value={formatCents(monthInvoiced?.gross ?? 0)}
+                note={`${formatCents(monthInvoiced?.net ?? 0)} before HST · ${monthInvoiced?.invoices ?? 0} invoice${monthInvoiced?.invoices === 1 ? "" : "s"}, less credits`}
+                href={`/invoices?view=issued&${range}`}
+                trend={
+                  weeks ? (
+                    <Sparkline
+                      series={1}
+                      label={`Invoiced per week, ${sparkTo}`}
+                      points={weeks.map((w) => ({ start: w.start, end: w.end, value: w.invoiced }))}
+                    />
+                  ) : null
+                }
+                trendNote={weeks ? `Per week, ${sparkTo}` : undefined}
+              />
+            ) : null}
+            {money ? (
+              <MoneyTile
+                label={`Receipts in ${formatMonth(month)}`}
+                value={formatCents(money.receivedThisMonth)}
+                note={`${money.receiptsThisMonth} receipt${money.receiptsThisMonth === 1 ? "" : "s"} · ${formatCents(money.unapplied)} not yet applied`}
+                href={`/receipts?${range}`}
+                trend={
+                  weeks ? (
+                    <Sparkline
+                      series={2}
+                      label={`Received per week, ${sparkTo}`}
+                      points={weeks.map((w) => ({ start: w.start, end: w.end, value: w.received }))}
+                    />
+                  ) : null
+                }
+                trendNote={weeks ? `Per week, ${sparkTo}` : undefined}
+              />
+            ) : null}
+            {balances.open ? (
+              <MoneyTile
+                label={`Open invoices at ${cutoffText}`}
+                value={formatCents(balances.open.amount)}
+                note={
+                  <>
+                    {balances.open.invoices} invoice{balances.open.invoices === 1 ? "" : "s"}
+                    {balances.open.overdue > 0 ? (
+                      <span className="warn-text"> · {formatCents(balances.open.overdue)} overdue</span>
+                    ) : (
+                      " · none overdue"
+                    )}
+                  </>
+                }
+                href={`/reports?tab=receipts&as_of=${cutoff}`}
+              />
+            ) : null}
+            {balances.draftBills ? (
+              <MoneyTile
+                label={`Draft bills at ${cutoffText}`}
+                value={formatCents(balances.draftBills.gross)}
+                note={`${balances.draftBills.drivers} driver${balances.draftBills.drivers === 1 ? "" : "s"} · ${balances.draftBills.brokers} broker${balances.draftBills.brokers === 1 ? "" : "s"} · ${balances.draftBills.bills} bill${balances.draftBills.bills === 1 ? "" : "s"}`}
+                href={`/bills/${billKind}?view=draft`}
+              />
+            ) : null}
+          </div>
+          <div className="card stat-strip" aria-label={`Work in ${formatMonth(month)}`}>
+            <Link href={`/workslips?${range}`}>
+              <span className="strip-label">Workslips</span>
+              <span className="strip-value">{totalWork}</span>
+              <span className="strip-note">All statuses</span>
+            </Link>
+            <Link href={`/workslips?${range}&status=in_review`}>
+              <span className="strip-label">Waiting for review</span>
+              <span className="strip-value">{stats.counts.in_review}</span>
+              <span className="strip-note">
+                {stats.counts.needs_correction} need correction · {stats.counts.draft} drafts
+              </span>
+            </Link>
+            <Link href={`/workslips?${range}&status=approved`}>
+              <span className="strip-label">Approved</span>
+              <span className="strip-value">{stats.counts.approved}</span>
+              <span className="strip-note">{stats.counts.rejected} rejected</span>
+            </Link>
+            <Link href={`/reports?tab=quantities&${range}`}>
+              <span className="strip-label">Approved hours</span>
+              <span className="strip-value">{formatQuantity(stats.hours, "h")}</span>
+            </Link>
+            <Link href={`/reports?tab=quantities&${range}`}>
+              <span className="strip-label">Approved weight</span>
+              <span className="strip-value">{formatQuantity(stats.tonnes, "t")}</span>
+            </Link>
+            <Link href={`/reports?tab=quantities&${range}`}>
+              <span className="strip-label">Approved loads</span>
+              <span className="strip-value">{formatQuantity(stats.loads, "loads")}</span>
+            </Link>
+          </div>
+        </section>
+      ) : (
+        <section aria-labelledby="work-counts" className="stack">
+          <h2 id="work-counts" className="sr-only">
+            Work counts
+          </h2>
+          <div className="grid grid-4">
+            <Stat
+              label="Workslips this month"
+              value={totalWork}
+              href={`/workslips?${range}`}
+              note="All statuses, by service date"
+            />
+            <Stat
+              label="Waiting for review"
+              value={stats.counts.in_review}
+              href={`/workslips?${range}&status=in_review`}
+              note={`${stats.counts.needs_correction} need correction · ${stats.counts.draft} drafts`}
+            />
+            <Stat
+              label="Approved"
+              value={stats.counts.approved}
+              href={`/workslips?${range}&status=approved`}
+              note={`${stats.counts.rejected} rejected`}
+            />
+            <Stat
+              label="Trucks working"
+              value={stats.trucksOwn + stats.trucksBrokered}
+              href={`/workslips?${range}&status=approved`}
+              note={`${stats.trucksOwn} own · ${stats.trucksBrokered} brokered (approved work)`}
+            />
+          </div>
+          <div className="grid grid-3">
+            <Stat
+              label="Approved hours"
+              value={formatQuantity(stats.hours, "h")}
+              note="Hourly work"
+              href={`/reports?tab=quantities&${range}`}
+            />
+            <Stat
+              label="Approved weight"
+              value={formatQuantity(stats.tonnes, "t")}
+              note="Tonnes (converted from the unit written)"
+              href={`/reports?tab=quantities&${range}`}
+            />
+            <Stat
+              label="Approved loads"
+              value={formatQuantity(stats.loads, "loads")}
+              note="Load counts"
+              href={`/reports?tab=quantities&${range}`}
+            />
+          </div>
+        </section>
+      )}
 
       {weeks ? (
-        <section className="card stack" aria-labelledby="weekly-h">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h2 id="weekly-h">Invoicing and receipts by week</h2>
-            <span className="meta">13 weeks to {cutoffText}</span>
-          </div>
-          <WeeklyChart
-            points={weeks}
-            title={`Invoiced and received per week, 13 weeks to ${formatDate(cutoff)}`}
-          />
-          <p className="meta">
-            Invoiced: invoices by invoice date with GST/HST, less credit notes. Received: receipts by date
-            received, less reversals. Opening balances brought in at cutover are not counted as received.
-          </p>
-        </section>
+        <div className="grid grid-main-side">
+          <section className="card stack" aria-labelledby="weekly-h">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h2 id="weekly-h">Invoicing and receipts by week</h2>
+              <span className="meta">13 weeks to {cutoffText}</span>
+            </div>
+            <WeeklyChart
+              points={weeks}
+              title={`Invoiced and received per week, 13 weeks to ${formatDate(cutoff)}`}
+            />
+            <p className="meta">
+              Invoiced: invoices by invoice date with GST/HST, less credit notes. Received: receipts by date
+              received, less reversals. Opening balances brought in at cutover are not counted as received.
+            </p>
+          </section>
+          {fleetCard}
+        </div>
       ) : null}
 
       <div className="grid grid-main-side">
@@ -210,15 +353,15 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
             </div>
           ) : (
             <div className="table-wrap">
-              <table>
+              <table className="dense">
                 <thead>
                   <tr>
                     <th scope="col">Workslip</th>
+                    <th scope="col">Status</th>
                     <th scope="col">Service date</th>
                     <th scope="col">Customer</th>
                     <th scope="col">Truck</th>
                     <th scope="col">Driver or broker</th>
-                    <th scope="col">Status</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -226,22 +369,22 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                     <tr key={w.id}>
                       <td>
                         <Link href={`/workslips/${w.id}`}>{w.number}</Link>
-                        <div className="meta">{w.ticket_number ?? "No ticket number"}</div>
+                        {w.ticket_number ? <div className="meta">{w.ticket_number}</div> : null}
+                      </td>
+                      <td>
+                        <StatusBadge status={w.status as WorkslipStatus} />
                       </td>
                       <td className="nowrap">
                         {w.service_date ? formatShortDate(w.service_date) : <Dash />}
                       </td>
-                      <td>
+                      <td className="clip-sm" title={w.customer_name ?? undefined}>
                         <Dash value={w.customer_name} />
                       </td>
                       <td>
                         {w.truck_id ? <Link href={`/fleet/${w.truck_id}`}>{w.unit_number}</Link> : <Dash />}
                       </td>
-                      <td>
+                      <td className="clip-sm" title={w.payee_name ?? undefined}>
                         <PayeeLabel type={w.assignment_type} name={w.payee_name} />
-                      </td>
-                      <td>
-                        <StatusBadge status={w.status as WorkslipStatus} />
                       </td>
                     </tr>
                   ))}
@@ -252,6 +395,7 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         </section>
 
         <div className="stack">
+          {weeks ? null : fleetCard}
           {showChecklist ? (
             <section className="card" aria-labelledby="setup">
               <div className="row" style={{ justifyContent: "space-between" }}>
@@ -315,20 +459,10 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
           </section>
           {invoiced || money ? (
             <section className="card" aria-labelledby="invoicing-h">
-              <h2 id="invoicing-h">{money ? "Invoicing and receipts" : "Invoicing"}</h2>
+              <h2 id="invoicing-h">To follow up</h2>
               <dl className="kv">
                 {invoiced ? (
                   <>
-                    <dt>Invoiced in {formatMonth(month)}</dt>
-                    <dd>
-                      <Link href={`/invoices?view=issued&${range}`}>
-                        {formatCents(monthInvoiced?.gross ?? 0)}
-                      </Link>
-                      <div className="meta">
-                        {monthInvoiced?.invoices ?? 0} invoice{monthInvoiced?.invoices === 1 ? "" : "s"},
-                        incl. HST, less credits
-                      </div>
-                    </dd>
                     <dt>Approved, not invoiced</dt>
                     <dd>
                       <Link href="/invoices?view=unbilled">
@@ -339,25 +473,11 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                 ) : null}
                 {money ? (
                   <>
-                    <dt>Received in {formatMonth(month)}</dt>
-                    <dd>
-                      <Link href={`/receipts?${range}`}>{formatCents(money.receivedThisMonth)}</Link>
-                      <div className="meta">
-                        {money.receiptsThisMonth} receipt{money.receiptsThisMonth === 1 ? "" : "s"}
-                      </div>
-                    </dd>
-                    <dt>Open invoices at {cutoffText}</dt>
+                    <dt>Overdue invoices</dt>
                     <dd>
                       <Link href={`/reports?tab=receipts&as_of=${cutoff}`}>
-                        {formatCents(balances.open?.amount ?? money.open)}
+                        {formatCents(balances.open?.overdue ?? money.overdue)}
                       </Link>
-                      <div className="meta">
-                        {balances.open?.invoices ?? money.openInvoices} invoice
-                        {(balances.open?.invoices ?? money.openInvoices) === 1 ? "" : "s"}
-                        {(balances.open?.overdue ?? 0) > 0
-                          ? ` · ${formatCents(balances.open!.overdue)} overdue`
-                          : ""}
-                      </div>
                     </dd>
                     <dt>Unapplied money</dt>
                     <dd>

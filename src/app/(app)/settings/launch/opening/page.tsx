@@ -241,6 +241,14 @@ export default async function OpeningBalancesPage({
             </table>
           </div>
           <div className="stack" style={{ padding: 20 }}>
+            {detail.batch.status === "verified" && sp.released !== undefined ? (
+              <div role="status">
+                <Notice tone="ok">
+                  Marked checked. {Number(sp.released) || 0} ticket{Number(sp.released) === 1 ? "'s" : "s'"}{" "}
+                  pay can now go on bills.
+                </Notice>
+              </div>
+            ) : null}
             {detail.batch.status === "verified" ? (
               <p className="small">
                 Checked by {detail.batch.verified_by_name} on{" "}

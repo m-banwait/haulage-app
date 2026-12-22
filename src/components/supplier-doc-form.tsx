@@ -278,8 +278,8 @@ export function SupplierDocForm({
         ) : tickets.length === 0 ? (
           <p className="card-note small">No approved tickets for this {type}.</p>
         ) : (
-          <div className="table-wrap tall">
-            <table>
+          <div className="table-wrap tall dense-wrap">
+            <table className="dense">
               <thead>
                 <tr>
                   <th scope="col">On it</th>

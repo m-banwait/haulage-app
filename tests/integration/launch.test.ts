@@ -419,7 +419,7 @@ describe("L02 opening balances", async () => {
     expect(weeks.reduce((s, w) => s + w.received, 0)).toBe(90400);
     const balances = await cutoffBalances(ctx, today);
     expect(balances.open!.invoices).toBe(2);
-    expect(balances.draftBills).toEqual({ bills: 1, gross: 48000 });
+    expect(balances.draftBills).toEqual({ bills: 1, gross: 48000, drivers: 1, brokers: 0 });
   });
 
   it("balances every daily figure both ways", async () => {

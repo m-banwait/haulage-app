@@ -5,7 +5,7 @@
 #   Stop (keeps your data):      docker compose stop
 #   Back up (database + files):  docker compose run --rm backup
 #   Prove a backup restores:     docker compose run --rm restore-check
-#   Restore (see README first):  docker compose stop app, then
+#   Restore (see README first):  docker compose stop app worker, then
 #                                $env:BACKUP="haulage-..."; $env:CONFIRM="RESTORE"; docker compose run --rm restore
 #   Reset ONLY the demo company: docker compose run --rm reset-demo
 #
@@ -80,6 +80,23 @@ services:
       start_period: 20s
     restart: unless-stopped
 
+  # v1.1: reads uploaded ticket scans in the background. It is the only service that gets the
+  # ANTHROPIC_API_KEY, from the file .env.local next to this file (see README). Without that file
+  # it still runs and reads nothing; scans are then split into tickets by hand.
+  worker:
+    image: haulage-app:local
+    command: ["npm", "run", "worker"]
+    environment: *app-env
+    env_file:
+      - path: .env.local
+        required: false
+    volumes:
+      - files:/data/files
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
   # docker compose run --rm backup  -> writes three files to the backups folder, named with the date
   # and time (UTC): haulage-YYYYMMDD-HHMMSS.dump (database), haulage-YYYYMMDD-HHMMSS-files.tar.gz
   # (attached photos and PDFs) and haulage-YYYYMMDD-HHMMSS.sha256 (their fingerprints). Keep them
@@ -139,7 +156,7 @@ services:
       restore-load:
         condition: service_completed_successfully
 
-  # Stop the app first: docker compose stop app
+  # Stop the app first: docker compose stop app worker
   # $env:BACKUP="haulage-YYYYMMDD-HHMMSS"; $env:CONFIRM="RESTORE"; docker compose run --rm restore
   # Takes a safety backup, restores into a new database and swaps it in. The previous database is
   # kept (renamed haulage_before_restore_<time>) so the restore itself can be undone.

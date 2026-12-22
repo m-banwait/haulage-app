@@ -1,33 +1,69 @@
 # Implementation status
 
-**Current target: v1.0 — company launch.** Built and checked on 22 December 2026. This is the last
-version in the plan. Launching your own company still needs the business, accountant and hosting
-steps in [LAUNCH-READINESS.md](LAUNCH-READINESS.md).
+**Current target: v1.1 — office scanning and AI review.** Built and checked on 22 December 2026.
+AI reading is built and tested with a test reader that answers from made-up tickets. It has not read
+a real ticket yet: that needs your Anthropic API key and your approval in Settings → Scanning.
 
 v0.1 (company setup and manual entry), v0.2 (invoicing) and v0.3 (receipts) were finished on
-21 December 2026, and v0.4 (driver and broker bills) and v0.5 (GST/HST returns) on 22 December 2026.
-Added on request after v0.1: full use of wide and ultrawide screens, and a company logo. Added on
-request after v0.5: GST/HST return preparation can be turned off, and any driver can be put on any
-company truck for a day.
+21 December 2026, and v0.4 (driver and broker bills), v0.5 (GST/HST returns) and v1.0 (company
+launch) on 22 December 2026. Added on request after v0.1: full use of wide and ultrawide screens,
+and a company logo. Added on request after v0.5: GST/HST return preparation can be turned off, and
+any driver can be put on any company truck for a day. Added on request with v1.1: revenue on the
+Overview and compact ticket tables.
 
-Evidence for every row below, as of v1.0:
+Launching your own company still needs the business, accountant and hosting steps in
+[LAUNCH-READINESS.md](LAUNCH-READINESS.md).
+
+Evidence for every row below, as of v1.1:
 
 | Check | Result |
 | --- | --- |
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 255 pass (31 of them for v1.0, in `launch.test.ts`) |
+| Unit and database tests (`npm test`) | 290 pass (35 of them for v1.1: 18 in `tests/unit/scans.test.ts`, 17 in `tests/integration/scans.test.ts`) |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 57 pass (11 of them for v1.0, in `launch.spec.ts`) |
-| Docker (`docker compose up -d --build`) | At v1.0: backup taken first and the old version kept as `haulage-app:previous`; database change 0012 applied by itself; your own company's records compared before and after (leaving out only the new columns) and unchanged. Backup, restore check (12 of 12 files, database restored), restore with the database swap (rehearsed on a scratch database), rollback (the v0.5 image started against a v1.0 database of test data: migrations "up to date", sign-in, Overview, invoices with opening balances, receipts, reports, fleet and GST/HST pages load) and `npm run ops:check` all run on this computer. Your live data was not touched by the rehearsals. |
-| AWS plan (`terraform validate`) | Pass for staging and production, with the v1.0 monitoring added; `terraform fmt` clean. Not applied. |
+| Browser tests (`npm run e2e`) | 61 pass (4 of them for v1.1, in `scans.spec.ts`). The browser tests start a scan worker with the test reader. |
+| Docker (`docker compose up -d --build`) | At v1.1, on this computer: backup taken first (`haulage-20261222-212306`) and the v1.0 image kept as `haulage-app:previous`; database change 0013 applied by itself; the demo company's workslips, invoices (with their tax), receipts, bills and change history counted before and after, and unchanged; the new `worker` container runs and reports that it has no API key; a new backup taken with v1.1 (`haulage-20261222-215030`) passed the restore check (10 of 10 files, 301 change-history entries); the Overview, Workslips, Scans, Scan or upload tickets, Settings → Scanning, Reports → Scanning, Settings → Backups and restore and New invoice pages load with no browser errors. |
+| AWS plan (`terraform validate`) | Pass for staging and production, with the v1.1 scan worker added; `terraform fmt` clean (Terraform 1.12 in its Docker image). Not applied. |
 
 Test files:
 
 - `tests/unit/` covers dates, quantities, money and HST rounding, the GST/HST calendar and roles.
 - `tests/integration/` covers database rules, using the `haulage_test` database.
 - `tests/e2e/` holds the Playwright browser tests.
+
+## v1.1 workplan items
+
+| ID | What it covers | Main code | Tests | Outstanding |
+| --- | --- | --- | --- | --- |
+| **S01** | Intake: camera capture and file upload, preview, rotate, retake, zoom; PDF, JPEG, PNG, WebP and HEIC (converted). The private original, a working copy for reading, the file's SHA-256 and a scan number (SC-1001…) are kept. Upload progress, then states: waiting, being read, drafts to check, split by hand, failed, closed. A PDF can hold many tickets and a page more than one; each ticket gets its own draft with its own pages attached as a PDF, and the original stays linked. | `0013_scanning.sql`, `src/server/scanFiles.ts`, `src/domain/scans.ts`, `/api/scans`, `src/components/scan-intake.tsx`, Scans | "splits a three-page PDF with two tickets on page 2 into four drafts, each with its own pages", "an upload retried with the same request key is stored once"; e2e "a multi-ticket PDF is read into one draft per ticket and checked side by side" | None |
+| **S02** | Extraction in a background worker: two independent readings by Claude, compared in code. Only operational fields are read (ticket number and issuer, date, start and end times and breaks, truck, driver name or number, customer, job, pickup and drop-off, material, quantity, the unit as written, and gross and tare weights). Each reading's answer is kept; values the readings disagree on, or only one found, are flagged; nothing is created in the directory and no rate is read. Retries, then the scan is left to split by hand. | `src/server/scanReaders.ts`, `src/domain/scanReading.ts`, `src/domain/scanCompare.ts`, `src/domain/scanMatching.ts`, `src/domain/scanWorker.ts`, `scripts/scan-worker.ts` | "leaves a value the readers disagree on for a person, and flags it", "flags a ticket only one reader found", "does not guess a unit written only as T", "retries a timed-out reading, then leaves the scan to split by hand"; unit tests of the comparison and matching | Errors and cost on your own permitted sample tickets (C03) |
+| **S03** | Review: the draft opens beside its pages; flags shown above the form; **Save draft** opens the next ticket from the same scan. The suggestions are kept apart from what people save, so the report shows how many were kept. Reading again keeps drafts people changed. Splitting by hand works with or without AI. | `src/components/scan-panel.tsx`, `src/app/(app)/workslips/[id]/edit/page.tsx`, `src/app/(app)/scans/[id]/page.tsx` | "reading again keeps drafts people already changed and adds only new tickets", "splits by the pages listed, with a page listed twice holding two tickets", "with AI reading off nothing is read; a photo is split by hand"; e2e side-by-side check | None |
+| **S04** | Duplicates: the same file is caught by fingerprint (against earlier scans and attachments) and not read again; a ticket number already in the app is flagged, and the scan's pages can be attached to that workslip instead. The existing duplicate review (v0.1) still asks for a reason before approval. Tickets on the same sheet are never flagged against each other. | `submitScan`, `findDuplicates`, `attachScanToWorkslip`, `pageGroupId` | "a photo of a ticket already typed in is flagged, and its pages can go on the first workslip", "the same file uploaded twice is caught and not read again" | None |
+| **Exit test** | A clear ticket, unclear handwriting (readers disagree), a missing unit, two tickets on one sheet, a rephotographed manual entry and a reading timeout: all traceable to the scan and its pages; the office can finish every one without AI; a reading never approves work or creates a financial entry. | As above | The integration tests named above, one per case | Run once with real permitted samples after the key is set |
+| **Settings and reports** | Settings → Scanning: privacy approval (required before AI reading, enforced by the database), AI on or off, a monthly limit in US dollars, most pages per file, the worker's state and the month's estimated cost. Reports → Scanning: scans by state, pages, tickets, field results, suggestions kept, calls, tokens and estimated cost. | `src/app/(app)/settings/scanning/page.tsx`, `src/components/scan-reports.tsx` | "turning AI on needs the image-handling approval first", "stops reading for the month once the budget is used", "reports what was read and what it cost", "only people who enter workslips can upload scans"; e2e accessibility of the scanning pages in both themes | None |
+| **C03** | The scan worker: its own process locally (`worker` in Docker Compose) and its own ECS service in the AWS plan, with the API key in Secrets Manager readable only by the worker. The queue is the `scan_job` table (retries, a dead state, stale jobs returned). `npm run ops:check` reports a stopped worker while AI reading is on, and scans waiting over 30 minutes. Deploy and rollback update the worker with the web service. | `docker-compose.yml`, `infra/terraform/modules/app_stack/worker.tf`, `.github/workflows/deploy.yml`, `src/domain/ops.ts` | "reports a stopped worker only while some company reads scans with AI"; `terraform validate` | Measuring errors and cost on permitted samples needs your key and samples. Nothing is deployed to AWS. |
+
+## Added on request with v1.1
+
+| What | How it works | Main code | Tests |
+| --- | --- | --- | --- |
+| **Revenue on the Overview** | People who see money get four figures first: invoiced in the month (with HST, and before HST), receipts, open invoices at the chosen date (and how much is overdue) and draft bills (drivers and brokers), with 13-week bar sparklines. Then a compact strip of work counts, the weekly chart beside the fleet split (a bar with a list), and a "To follow up" card. Clerks see work counts only. | `src/app/(app)/page.tsx`, `src/components/overview-viz.tsx`, `src/domain/overview.ts` | e2e "the Overview leads with money for people who see it", "a clerk's Overview keeps the work counts and shows no money"; launch tests of the draft bill counts | None |
+| **Compact ticket tables** | 34 px rows, one line per ticket, long names shortened with the full text on hover: the workslip list (status second, up to 1,000 rows), review queue, the invoice ticket picker (with a filter box and "select all shown"), the driver and broker bill queues, and the tickets on invoices and bills. | `table.dense` in `src/app/globals.css`, `src/components/ticket-picker.tsx` and the pages listed in ASSUMPTIONS.md | e2e invoice, receipt, bill and workflow tests, and their axe scans in both themes | None |
+
+## Fixed in v1.1
+
+- **Settings → Backups and restore was missing.** The rule that keeps the `backups` folder out of
+  git also matched the page's own folder, so the page was never saved with v1.0 and did not exist on
+  this computer. The page is rebuilt and the rule now covers only the top-level `backups` folder.
+- **"Marked checked" on an opening balance batch** disappeared as soon as it appeared, because the
+  form it lived in is replaced by "Checked by…". The page now shows it.
+- The browser tests no longer need a `.env.local` file to sign in.
+- **"Delivery recorded." on an invoice** could vanish the same way: the Record a delivery panel
+  closed once the first delivery was saved. The panel now stays as the person left it.
+- The paperclip that opens a ticket's scan in the invoice ticket picker has a 24 × 24 px
+  target, as WCAG 2.2 asks.
 
 ## v1.0 workplan items
 
@@ -153,7 +189,7 @@ What UI01 still needs:
 - 200% zoom, reduced motion and keyboard checks were added in v1.0 (see the v1.0 table).
 - The invoice builder (v0.2), the receipt screen (v0.3) and the bill page (v0.4) keep their totals in a panel beside the lines.
 
-## Not in v1.0 (by plan)
+## Not in v1.1 (by plan)
 
 - Deploying to AWS. The plan, monitoring, deploy and rollback workflows are written and validated
   offline only. Nothing has been created in AWS.
@@ -171,4 +207,7 @@ What UI01 still needs:
 - Importing open driver or broker bills from the previous system. The opening file records whether
   each ticket's pay was already made; anything still owed is paid in the previous system or through a
   new bill after the batch is checked.
-- AI, OCR, a mobile app and driver accounts (v1.1 and later).
+- Reading real tickets. AI reading is tested only with made-up tickets and a test reader. Your
+  API key, your approval in Settings → Scanning and permitted sample tickets are needed to measure
+  its errors and cost (C03).
+- A driver app and driver accounts (v1.2), and corrections at scale (v1.3).

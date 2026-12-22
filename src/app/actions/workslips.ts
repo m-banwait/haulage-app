@@ -30,6 +30,11 @@ export async function updateWorkslipAction(fd: FormData): Promise<ActionResult> 
     const input = formObject(fd);
     const ws = await updateWorkslip(ctx, idOf(fd), input, { requestKey: requestKeyOf(fd) });
     const done = input.intent === "submit" ? "submitted" : "saved";
+    // v1.1: checking scanned drafts one after another (only paths inside the app).
+    const next = typeof input.after_save === "string" ? input.after_save : "";
+    if (/^\/(workslips\/[0-9a-f-]{36}\/edit|scans\/[0-9a-f-]{36})$/.test(next)) {
+      return { ok: true, redirectTo: `${next}?prev=${encodeURIComponent(ws.number)}&prev_done=${done}` };
+    }
     return { ok: true, redirectTo: `/workslips/${ws.id}?done=${done}` };
   });
 }

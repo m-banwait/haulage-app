@@ -118,8 +118,8 @@ export default async function BillPage({
                 <strong>No tickets</strong>
               </div>
             ) : (
-              <div className="table-wrap tall">
-                <table>
+              <div className="table-wrap tall dense-wrap">
+                <table className="dense">
                   <thead>
                     <tr>
                       <th scope="col">Work date · ticket</th>
@@ -271,7 +271,7 @@ export default async function BillPage({
                 <h2 id="hist-h">Taken off this bill</h2>
               </div>
               <div className="table-wrap">
-                <table>
+                <table className="dense">
                   <thead>
                     <tr>
                       <th scope="col">Ticket</th>

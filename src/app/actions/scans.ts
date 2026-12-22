@@ -1,0 +1,73 @@
+"use server";
+
+import {
+  attachScanToWorkslip,
+  closeScan,
+  readScanAgain,
+  reopenScan,
+  splitScanByHand,
+  updateScanSettings,
+} from "@/domain/scans";
+import { act, formObject, requestKeyOf, type ActionResult } from "@/server/action";
+
+function idOf(fd: FormData): string {
+  return String(fd.get("id") ?? "");
+}
+
+export async function saveScanSettingsAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    await updateScanSettings(ctx, formObject(fd));
+    return { ok: true, message: "Scanning settings saved." };
+  });
+}
+
+export async function splitScanAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const res = await splitScanByHand(ctx, idOf(fd), formObject(fd), { requestKey: requestKeyOf(fd) });
+    const first = res.created[0];
+    return {
+      ok: true,
+      message: `${res.created.length} draft${res.created.length === 1 ? "" : "s"} created: ${res.created.map((c) => c.number).join(", ")}.`,
+      ...(first ? { redirectTo: `/workslips/${first.workslipId}/edit` } : {}),
+    };
+  });
+}
+
+export async function readScanAgainAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    await readScanAgain(ctx, idOf(fd), { revision: fd.get("revision") });
+    return {
+      ok: true,
+      message: "Queued to be read. Drafts already made from this scan are kept as they are.",
+    };
+  });
+}
+
+export async function closeScanAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    await closeScan(ctx, idOf(fd), { reason: fd.get("reason"), revision: fd.get("revision") });
+    return { ok: true, message: "Scan closed." };
+  });
+}
+
+export async function reopenScanAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    await reopenScan(ctx, idOf(fd), { revision: fd.get("revision") });
+    return { ok: true, message: "Scan reopened." };
+  });
+}
+
+export async function attachScanAction(fd: FormData): Promise<ActionResult> {
+  return act(async (ctx) => {
+    const res = await attachScanToWorkslip(ctx, {
+      scan_ticket_id: fd.get("scan_ticket_id"),
+      workslip_id: fd.get("workslip_id"),
+    });
+    return {
+      ok: true,
+      message: res.already
+        ? `These pages were already attached to ${res.number}.`
+        : `Scanned pages attached to ${res.number}. Now mark this draft as a duplicate below.`,
+    };
+  });
+}

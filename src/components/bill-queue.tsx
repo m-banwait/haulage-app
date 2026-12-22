@@ -196,8 +196,8 @@ export async function BillQueuePage({ kind, searchParams }: { kind: PayeeKind; s
                 Draft bills appear here by themselves when a customer fully pays a ticket.
               </EmptyState>
             ) : (
-              <div className="table-wrap tall">
-                <table>
+              <div className="table-wrap tall dense-wrap">
+                <table className="dense">
                   <thead>
                     <tr>
                       <th scope="col">Bill</th>
@@ -319,8 +319,8 @@ export async function BillQueuePage({ kind, searchParams }: { kind: PayeeKind; s
           {shownHolds.length === 0 ? (
             <EmptyState title="Nothing is held" />
           ) : (
-            <div className="table-wrap tall">
-              <table>
+            <div className="table-wrap tall dense-wrap">
+              <table className="dense">
                 <thead>
                   <tr>
                     <th scope="col">Workslip · ticket</th>
@@ -434,8 +434,8 @@ export async function BillQueuePage({ kind, searchParams }: { kind: PayeeKind; s
           {docs.length === 0 ? (
             <EmptyState title={`No ${kind} invoices recorded`} />
           ) : (
-            <div className="table-wrap tall">
-              <table>
+            <div className="table-wrap tall dense-wrap">
+              <table className="dense">
                 <thead>
                   <tr>
                     <th scope="col">Document</th>

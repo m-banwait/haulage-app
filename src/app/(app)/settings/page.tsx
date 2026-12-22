@@ -14,6 +14,7 @@ import {
   Palette,
   Receipt,
   Ruler,
+  ScanLine,
   Truck,
   Users,
   Briefcase,
@@ -168,6 +169,13 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         title: "Materials",
         description: "Gravel, sand, fill and other materials hauled.",
         icon: <Boxes size={20} aria-hidden />,
+      },
+      {
+        href: "/settings/scanning",
+        title: "Scanning",
+        description: "AI reading of scanned tickets: on or off, how images are handled, monthly budget.",
+        icon: <ScanLine size={20} aria-hidden />,
+        permission: "company.configure",
       },
       {
         href: "/settings/units",

@@ -10,6 +10,7 @@ output "tasks_security_group_id" { value = module.app.tasks_security_group_id }
 output "db_endpoint" { value = module.app.db_endpoint }
 output "db_master_secret_arn" { value = module.app.db_master_secret_arn }
 output "auth_secret_arn" { value = module.app.auth_secret_arn }
+output "anthropic_secret_arn" { value = module.app.anthropic_secret_arn }
 output "evidence_bucket_name" { value = module.app.evidence_bucket_name }
 output "cognito_user_pool_id" { value = module.app.cognito_user_pool_id }
 output "cognito_client_id" { value = module.app.cognito_client_id }

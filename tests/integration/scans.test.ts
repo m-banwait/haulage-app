@@ -1,0 +1,374 @@
+import { describe, expect, it } from "vitest";
+import { ctxFor } from "@/domain/ctx";
+import { heartbeat, runOnce, type WorkerOptions } from "@/domain/scanWorker";
+import {
+  attachScanToWorkslip,
+  getScan,
+  getScanSettings,
+  listScans,
+  readScanAgain,
+  scanMetrics,
+  scanOrigin,
+  splitScanByHand,
+  submitScan,
+  updateScanSettings,
+} from "@/domain/scans";
+import { getWorkslip, updateWorkslip } from "@/domain/workslips";
+import { resetDemo } from "@/demo/seed";
+import { pdfPageCount } from "@/server/scanFiles";
+import { fakeReader, type FakeFixture } from "@/server/scanReaders";
+import { readStoredFile } from "@/server/storage";
+import type { Ctx } from "@/server/context";
+import { solidPng } from "../images";
+import { ticketPdf } from "../scanFixtures";
+import { db, fleet, join, newCompany, newUser, sql, submitted, ticket } from "./helpers";
+
+const worker: WorkerOptions = {
+  reader: fakeReader(),
+  note: "Test reader",
+  workerId: "test-worker",
+  retrySeconds: [0, 0],
+};
+
+async function aiOn(ctx: Ctx, extra: Record<string, unknown> = {}) {
+  const s = await getScanSettings(ctx);
+  await updateScanSettings(ctx, { ai_enabled: "on", approve_data: "on", revision: s.revision, ...extra });
+}
+
+async function upload(ctx: Ctx, fixture: FakeFixture | null, pages = 1, name = "scan.pdf") {
+  const bytes = await ticketPdf(
+    Array.from({ length: pages }, (_, i) => [`Invented test ticket, page ${i + 1}`]),
+    fixture,
+  );
+  return submitScan(ctx, { name, bytes });
+}
+
+async function drafts(ctx: Ctx, scanId: string) {
+  const s = await getScan(ctx, scanId);
+  return Promise.all(
+    s.tickets
+      .filter((t) => t.workslip_id)
+      .map(async (t) => ({ t, ws: await getWorkslip(ctx, t.workslip_id!) })),
+  );
+}
+
+const fields = (n: string, extra: Record<string, string> = {}) => ({
+  ticket_issuer: "Test Scale",
+  ticket_number: n,
+  service_date: "2026-03-02",
+  customer: "Sample Paving Co.",
+  truck_number: "08",
+  quantity: "12.5",
+  quantity_unit: "tonnes",
+  ...extra,
+});
+
+describe("scanned PDFs become one draft per ticket (S01–S03)", async () => {
+  const admin = await newUser("ScanAdmin");
+  const { ctx, companyId } = await newCompany(admin);
+  const f = await fleet(ctx);
+  await aiOn(ctx);
+
+  it("splits a three-page PDF with two tickets on page 2 into four drafts, each with its own pages", async () => {
+    const sub = await upload(
+      ctx,
+      {
+        both: {
+          tickets: [
+            { pages: [1], fields: fields("A-100") },
+            { pages: [2], region: "top half", fields: fields("A-101") },
+            { pages: [2], region: "bottom half", fields: fields("A-102", { quantity: "9" }) },
+            { pages: [3], fields: fields("A-103", { truck_number: "Truck #008" }) },
+          ],
+        },
+      },
+      3,
+    );
+    expect(sub.status).toBe("queued");
+    expect(await runOnce(worker)).toBe(1);
+
+    const scan = await getScan(ctx, sub.id);
+    expect(scan.status).toBe("ready");
+    const made = await drafts(ctx, sub.id);
+    expect(made.map((d) => d.t.pages)).toEqual([[1], [2], [2], [3]]);
+    expect(made.every((d) => d.ws.status === "draft")).toBe(true);
+
+    // Every draft has the pages of its own ticket attached; two tickets on one page share that page.
+    for (const d of made) {
+      expect(d.ws.attachments).toHaveLength(1);
+      expect(d.ws.attachments[0]!.file_id).toBe(d.t.file_id);
+      expect(d.ws.scan_ticket_id).toBe(d.t.id);
+      const file = await db().one<{ storage_key: string; content_type: string }>(
+        sql`SELECT storage_key, content_type FROM stored_file WHERE id = ${d.t.file_id}`,
+      );
+      expect(file.content_type).toBe("application/pdf");
+      expect(await pdfPageCount(await readStoredFile(file.storage_key))).toBe(1);
+    }
+    expect(made[1]!.t.file_id).toBe(made[2]!.t.file_id);
+    expect(made[0]!.t.file_id).not.toBe(made[1]!.t.file_id);
+
+    // The suggestion is matched to the company's own records.
+    const first = made[0]!.ws.current;
+    expect(first.ticket_number).toBe("A-100");
+    expect(first.service_date).toBe("2026-03-02");
+    expect(first.customer_id).toBe(f.customer);
+    expect(first.truck_id).toBe(f.own08);
+    expect(first.unit_id).toBe(f.tonnes);
+    expect(Number(first.quantity)).toBe(12.5);
+    expect(made[3]!.ws.current.truck_id).toBe(f.own08);
+
+    // The original file is kept and traceable from each draft.
+    const origin = await scanOrigin(ctx, made[2]!.ws.id);
+    expect(origin?.submission_number).toBe(scan.number);
+    expect(origin?.original_file_id).toBe(scan.file_id);
+    expect(origin?.siblings).toHaveLength(4);
+
+    // Reading never approves work or creates anything financial.
+    const money = await db().one<{ approvals: number; lines: number; bills: number }>(sql`
+      SELECT (SELECT count(*)::int FROM workslip_approval WHERE company_id = ${companyId}) AS approvals,
+             (SELECT count(*)::int FROM invoice_line WHERE company_id = ${companyId}) AS lines,
+             (SELECT count(*)::int FROM bill WHERE company_id = ${companyId}) AS bills`);
+    expect(money).toEqual({ approvals: 0, lines: 0, bills: 0 });
+  });
+
+  it("leaves a value the readers disagree on for a person, and flags it", async () => {
+    const sub = await upload(ctx, {
+      a: { tickets: [{ pages: [1], fields: fields("B-200", { quantity: "10" }) }] },
+      b: { tickets: [{ pages: [1], fields: fields("B-200", { quantity: "16" }) }] },
+    });
+    await runOnce(worker);
+    const [d] = await drafts(ctx, sub.id);
+    expect(d!.ws.current.quantity).toBeNull();
+    expect(d!.t.agreement).toBe("both");
+    expect(d!.t.flags.some((x) => x.field === "quantity" && x.level === "err")).toBe(true);
+  });
+
+  it("flags a ticket only one reader found", async () => {
+    const sub = await upload(ctx, {
+      a: {
+        tickets: [
+          { pages: [1], region: "left", fields: fields("C-300") },
+          { pages: [1], region: "right", fields: fields("C-301") },
+        ],
+      },
+      b: { tickets: [{ pages: [1], region: "left", fields: fields("C-300") }] },
+    });
+    await runOnce(worker);
+    const made = await drafts(ctx, sub.id);
+    expect(made.map((d) => d.t.agreement)).toEqual(["both", "one_reader"]);
+    expect(made[1]!.t.flags.some((x) => x.field === "ticket" && x.level === "warn")).toBe(true);
+    // Two tickets on one sheet are grouped, so they are not each other's duplicates.
+    expect(made[0]!.ws.source_group_id).toBe(made[1]!.ws.source_group_id);
+  });
+
+  it("does not guess a unit written only as T", async () => {
+    const sub = await upload(ctx, {
+      both: { tickets: [{ pages: [1], fields: fields("D-400", { quantity: "14", quantity_unit: "T" }) }] },
+    });
+    await runOnce(worker);
+    const scan = await getScan(ctx, sub.id);
+    expect(scan.error).toBeNull();
+    const [d] = await drafts(ctx, sub.id);
+    expect(d!.ws.current.unit_id).toBeNull();
+    expect(d!.t.flags.some((x) => x.field === "quantity_unit")).toBe(true);
+  });
+
+  it("a photo of a ticket already typed in is flagged, and its pages can go on the first workslip", async () => {
+    const typed = await submitted(ctx, ticket(f, f.own07, "2026-03-04", { ticket_number: "M-500" }));
+    const sub = await upload(ctx, {
+      both: {
+        tickets: [
+          { pages: [1], fields: fields("M-500", { service_date: "2026-03-04", truck_number: "07" }) },
+        ],
+      },
+    });
+    await runOnce(worker);
+    const [d] = await drafts(ctx, sub.id);
+    expect(d!.t.flags.some((x) => x.level === "err" && x.message.includes(typed.number))).toBe(true);
+    const res = await attachScanToWorkslip(ctx, { scan_ticket_id: d!.t.id, workslip_id: typed.id });
+    expect(res).toEqual({ number: typed.number, already: false });
+    const after = await getWorkslip(ctx, typed.id);
+    expect(after.attachments.map((a) => a.file_id)).toContain(d!.t.file_id);
+  });
+
+  it("reading again keeps drafts people already changed and adds only new tickets", async () => {
+    const sub = await upload(
+      ctx,
+      {
+        both: {
+          tickets: [
+            { pages: [1], fields: fields("E-600") },
+            { pages: [2], fields: fields("E-601") },
+          ],
+        },
+      },
+      2,
+    );
+    await runOnce(worker);
+    const [one] = await drafts(ctx, sub.id);
+    const ws = one!.ws;
+    await updateWorkslip(ctx, ws.id, {
+      ...ws.current,
+      quantity: "13",
+      unit_id: f.tonnes,
+      revision: ws.revision,
+    } as never);
+    const before = await getScan(ctx, sub.id);
+    await readScanAgain(ctx, sub.id, { revision: before.revision });
+    await runOnce(worker);
+    const after = await drafts(ctx, sub.id);
+    expect(after).toHaveLength(2);
+    expect(Number((await getWorkslip(ctx, ws.id)).current.quantity)).toBe(13);
+    expect((await getScan(ctx, sub.id)).reading_note).toMatch(/already had drafts/);
+  });
+
+  it("the same file uploaded twice is caught and not read again", async () => {
+    const bytes = await ticketPdf([["Invented duplicate file"]], { both: { tickets: [{ pages: [1] }] } });
+    const first = await submitScan(ctx, { name: "same.pdf", bytes });
+    const second = await submitScan(ctx, { name: "same-again.pdf", bytes });
+    expect(first.status).toBe("queued");
+    expect(second.status).toBe("duplicate_file");
+    expect((await getScan(ctx, second.id)).same_file_as).toBe(first.id);
+  });
+
+  it("an upload retried with the same request key is stored once", async () => {
+    const bytes = await ticketPdf([["Invented retried upload"]], null);
+    const key = "6f1d2b8e-1c3a-4b5d-9e7f-0a1b2c3d4e5f";
+    const a = await submitScan(ctx, { name: "retry.pdf", bytes }, { requestKey: key });
+    const b = await submitScan(ctx, { name: "retry.pdf", bytes }, { requestKey: key });
+    expect(b.id).toBe(a.id);
+  });
+
+  it("reports what was read and what it cost", async () => {
+    const m = await scanMetrics(ctx, { from: "2026-01-01", to: "2030-12-31" });
+    expect(m.ticketsRead).toBeGreaterThan(5);
+    expect(m.calls.ok).toBe(m.calls.total);
+    expect(m.costMicroUsd).toBe(m.calls.total * 14_000);
+    expect(m.fieldStatus.find((x) => x.field === "quantity")?.conflict).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("when reading fails or is off, the office still finishes the work", async () => {
+  const admin = await newUser("ScanFail");
+  const { ctx } = await newCompany(admin);
+  await fleet(ctx);
+
+  it("retries a timed-out reading, then leaves the scan to split by hand", async () => {
+    await aiOn(ctx);
+    const sub = await upload(ctx, { simulate: "timeout" }, 2);
+    // Other companies' queued scans may be read in the same pass.
+    expect(await runOnce(worker)).toBeGreaterThanOrEqual(3);
+    const s = await getScan(ctx, sub.id);
+    expect(s.status).toBe("failed");
+    expect(s.job?.status).toBe("dead");
+    expect(s.job?.attempts).toBe(3);
+    expect(s.readings.filter((r) => r.status === "timeout")).toHaveLength(6);
+    expect(s.error).toMatch(/did not answer in time/);
+
+    const res = await splitScanByHand(ctx, sub.id, { mode: "each_page", revision: s.revision });
+    expect(res.created).toHaveLength(2);
+    const made = await drafts(ctx, sub.id);
+    expect(made.map((d) => d.t.origin)).toEqual(["manual", "manual"]);
+    expect(made.every((d) => d.ws.attachments.length === 1)).toBe(true);
+    expect((await getScan(ctx, sub.id)).status).toBe("ready");
+  });
+
+  it("splits by the pages listed, with a page listed twice holding two tickets", async () => {
+    const sub = await upload(ctx, { simulate: "refusal" }, 3);
+    await runOnce(worker);
+    const s = await getScan(ctx, sub.id);
+    expect(s.status).toBe("failed");
+    await expect(
+      splitScanByHand(ctx, sub.id, { mode: "pages", pages: "1-2, 4", revision: s.revision }),
+    ).rejects.toThrow(/outside pages 1 to 3/);
+    const res = await splitScanByHand(ctx, sub.id, {
+      mode: "pages",
+      pages: "1-2, 3, 3",
+      revision: s.revision,
+    });
+    expect(res.created).toHaveLength(3);
+    const made = await drafts(ctx, sub.id);
+    expect(made.map((d) => d.t.pages)).toEqual([[1, 2], [3], [3]]);
+  });
+
+  it("with AI reading off nothing is read; a photo is split by hand", async () => {
+    const s0 = await getScanSettings(ctx);
+    await updateScanSettings(ctx, { ai_enabled: "", revision: s0.revision });
+    const photo = await submitScan(ctx, {
+      name: "ticket.png",
+      bytes: solidPng(40, 60, [240, 240, 230, 255]),
+    });
+    expect(photo.status).toBe("manual");
+    expect(await runOnce(worker)).toBe(0);
+    const s = await getScan(ctx, photo.id);
+    expect(s.work_kind).toBe("image");
+    expect(s.readings).toHaveLength(0);
+    const res = await splitScanByHand(ctx, photo.id, { mode: "count", count: "2", revision: s.revision });
+    expect(res.created).toHaveLength(2);
+    const made = await drafts(ctx, photo.id);
+    expect(made.every((d) => d.ws.attachments[0]!.file_id === s.work_file_id)).toBe(true);
+  });
+
+  it("turning AI on needs the image-handling approval first", async () => {
+    const other = await newCompany(await newUser("NoApproval"));
+    await expect(updateScanSettings(other.ctx, { ai_enabled: "on", revision: 0 })).rejects.toThrow(/Confirm/);
+  });
+
+  it("stops reading for the month once the budget is used", async () => {
+    await aiOn(ctx, { monthly_budget: "0.01" });
+    const sub = await upload(ctx, { both: { tickets: [{ pages: [1] }] } });
+    expect(sub.status).toBe("queued");
+    await runOnce(worker);
+    const next = await upload(ctx, { both: { tickets: [{ pages: [1] }] } }, 2);
+    expect(next.status).toBe("manual");
+    expect((await getScan(ctx, next.id)).error).toMatch(/budget/);
+  });
+
+  it("only people who enter workslips can upload scans", async () => {
+    const finance = await join(ctx.companyId, await newUser("FinanceOnly"), ["finance"]);
+    await expect(
+      submitScan(finance, { name: "x.pdf", bytes: await ticketPdf([["x"]], null) }),
+    ).rejects.toThrow();
+    await expect(listScans(finance)).rejects.toThrow();
+  });
+});
+
+describe("monitoring the scan worker (C02)", () => {
+  it("reports a stopped worker only while some company reads scans with AI", async () => {
+    const { opsStatus } = await import("@/domain/ops");
+    const c = await newCompany(await newUser("Monitored"));
+    await aiOn(c.ctx);
+    await heartbeat(worker);
+    const now = await opsStatus({ backupSource: "aws" });
+    expect(now.scanning.worker_running).toBe(true);
+    expect(now.problems.some((p) => /scan worker/.test(p))).toBe(false);
+
+    // Ten minutes without a heartbeat: the worker has stopped.
+    const later = await opsStatus({ backupSource: "aws", now: new Date(Date.now() + 10 * 60_000) });
+    expect(later.scanning.ai_companies).toBeGreaterThan(0);
+    expect(later.scanning.worker_running).toBe(false);
+    expect(later.problems).toContain(
+      "AI reading of scans is on, but the scan worker is not running or has no API key.",
+    );
+  });
+});
+
+describe("demo reset with scans", () => {
+  it("removes the demo company's scans with it", async () => {
+    const demo = await resetDemo();
+    const admin = await db().one<{ user_id: string }>(sql`
+      SELECT m.user_id FROM membership m
+      JOIN membership_role r ON r.membership_id = m.id AND r.role = 'administrator'
+      WHERE m.company_id = ${demo} LIMIT 1`);
+    const ctx = await ctxFor(db(), admin.user_id, demo);
+    await aiOn(ctx);
+    await upload(ctx, { both: { tickets: [{ pages: [1], fields: { ticket_number: "DEMO-1" } }] } });
+    await runOnce(worker);
+    const again = await resetDemo();
+    expect(again).not.toBe(demo);
+    const left = await db().one<{ n: number }>(
+      sql`SELECT count(*)::int AS n FROM scan_submission WHERE company_id = ${demo}`,
+    );
+    expect(left.n).toBe(0);
+  }, 120_000);
+});

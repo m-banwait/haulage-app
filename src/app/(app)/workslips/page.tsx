@@ -24,7 +24,7 @@ import { requireCtx } from "@/server/session";
 
 export const metadata = { title: "Workslips" };
 
-const LIMIT = 500;
+const LIMIT = 1000;
 
 export default async function WorkslipsPage({ searchParams }: { searchParams: SearchParams }) {
   const ctx = await requireCtx();
@@ -233,14 +233,16 @@ export default async function WorkslipsPage({ searchParams }: { searchParams: Se
             />
           )
         ) : (
-          <div className="table-wrap tall">
-            <table>
+          <div className="table-wrap tall dense-wrap">
+            <table className="dense">
               <thead>
                 <tr>
                   <SortHeader label="Workslip" sortKey="number" path="/workslips" params={params} />
-                  <SortHeader label="Service date" sortKey="service_date" path="/workslips" params={params} />
+                  <SortHeader label="Status" sortKey="status" path="/workslips" params={params} />
+                  <SortHeader label="Date" sortKey="service_date" path="/workslips" params={params} />
                   <th scope="col">Ticket</th>
-                  <SortHeader label="Customer · job" sortKey="customer" path="/workslips" params={params} />
+                  <SortHeader label="Customer" sortKey="customer" path="/workslips" params={params} />
+                  <th scope="col">Job</th>
                   <SortHeader label="Truck" sortKey="truck" path="/workslips" params={params} />
                   <SortHeader label="Driver or broker" sortKey="payee" path="/workslips" params={params} />
                   <th scope="col" className="num">
@@ -252,13 +254,12 @@ export default async function WorkslipsPage({ searchParams }: { searchParams: Se
                   <th scope="col" className="num">
                     Loads
                   </th>
-                  <SortHeader label="Status" sortKey="status" path="/workslips" params={params} />
                 </tr>
               </thead>
               <tbody>
                 {shown.map((w) => (
                   <tr key={w.id}>
-                    <td className="nowrap">
+                    <td>
                       <Link href={`/workslips/${w.id}`}>{w.number}</Link>
                       {w.attachment_count ? (
                         <span className="meta" title={`${w.attachment_count} attachment(s)`}>
@@ -267,53 +268,62 @@ export default async function WorkslipsPage({ searchParams }: { searchParams: Se
                         </span>
                       ) : null}
                     </td>
-                    <td className="nowrap">{w.service_date ? formatDate(w.service_date) : <Dash />}</td>
                     <td>
-                      {w.ticket_number ?? <Dash />}
-                      <div className="meta">{w.ticket_issuer}</div>
+                      <StatusBadge status={w.status} />
+                      {w.hours_mismatch ? (
+                        <>
+                          {" "}
+                          <span title="The hours differ from the start and end times">
+                            <Badge tone="warn">
+                              <span aria-hidden>!</span>
+                              <span className="sr-only">Hours differ</span>
+                            </Badge>
+                          </span>
+                        </>
+                      ) : null}
                     </td>
-                    <td>
+                    <td>{w.service_date ? formatDate(w.service_date) : <Dash />}</td>
+                    <td
+                      className="clip-sm"
+                      title={[w.ticket_number, w.ticket_issuer].filter(Boolean).join(" · ")}
+                    >
+                      {w.ticket_number ?? <Dash />}
+                    </td>
+                    <td className="clip" title={w.customer_name ?? undefined}>
                       {w.customer_id ? (
                         <Link href={`/customers/${w.customer_id}`}>{w.customer_name}</Link>
                       ) : (
                         <Dash />
                       )}
-                      <div className="meta">{w.job_name}</div>
                     </td>
-                    <td className="nowrap">
+                    <td className="clip-sm" title={w.job_name ?? undefined}>
+                      {w.job_name ?? <Dash />}
+                    </td>
+                    <td>
                       {w.truck_id ? (
                         <Link href={`/fleet/${w.truck_id}`}>{w.unit_number ?? "—"}</Link>
                       ) : (
                         <Dash />
                       )}
                     </td>
-                    <td>
+                    <td className="clip" title={w.payee_name ?? undefined}>
                       <PayeeLabel type={w.assignment_type} name={w.payee_name} />
                     </td>
                     <td className="num">{w.hours ? formatQuantity(w.hours) : <Dash />}</td>
                     <td className="num">{w.tonnes ? formatQuantity(w.tonnes) : <Dash />}</td>
                     <td className="num">{w.loads ? formatQuantity(w.loads) : <Dash />}</td>
-                    <td>
-                      <StatusBadge status={w.status} />
-                      {w.hours_mismatch ? (
-                        <div>
-                          <Badge tone="warn">! Hours differ</Badge>
-                        </div>
-                      ) : null}
-                    </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={8}>
                     {shown.length} workslip{shown.length === 1 ? "" : "s"}
                     {rows.length > LIMIT ? ` (first ${LIMIT} shown — narrow the filters or export)` : ""}
                   </td>
                   <td className="num">{formatQuantity(sumDecimals(shown.map((r) => r.hours)), "h")}</td>
                   <td className="num">{formatQuantity(sumDecimals(shown.map((r) => r.tonnes)), "t")}</td>
                   <td className="num">{formatQuantity(sumDecimals(shown.map((r) => r.loads)), "loads")}</td>
-                  <td />
                 </tr>
               </tfoot>
             </table>

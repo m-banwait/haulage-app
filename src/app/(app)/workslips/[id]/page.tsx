@@ -1,3 +1,4 @@
+import { pagesLabel, scanOrigin } from "@/domain/scans";
 import { Copy, Download, FileText, Pencil } from "lucide-react";
 import Link from "next/link";
 import {
@@ -102,6 +103,7 @@ export default async function WorkslipPage({
   ]);
   const methods = payable?.rights.settle ? await payMethods(ctx) : [];
   const undecided = review.duplicates.filter((d) => d.decision === null);
+  const origin = await scanOrigin(ctx, ws.id);
   const nextInQueue =
     sp.from === "review" ? "/workslips/review?approved=" + encodeURIComponent(ws.number) : "";
 
@@ -130,6 +132,12 @@ export default async function WorkslipPage({
           <>
             Entered by <strong>{ws.created_by_name}</strong> on {formatDateTime(ws.created_at, ctx.timezone)}
             {ws.current_revision_no > 1 ? ` · version ${ws.current_revision_no}` : ""}
+            {origin ? (
+              <>
+                {" "}
+                · from scan <Link href={`/scans/${origin.submission_id}`}>{origin.submission_number}</Link>
+              </>
+            ) : null}
           </>
         }
         actions={
@@ -572,6 +580,16 @@ export default async function WorkslipPage({
 
           <section className="card" aria-labelledby="evidence-h">
             <h2 id="evidence-h">Evidence</h2>
+            {origin ? (
+              <p className="small">
+                {origin.ticket.origin === "reading" ? "Read from" : "Split by hand from"} scan{" "}
+                <Link href={`/scans/${origin.submission_id}`}>{origin.submission_number}</Link>,{" "}
+                {pagesLabel(origin.ticket.pages)} of {origin.page_count}.{" "}
+                <a href={`/api/files/${origin.original_file_id}`} target="_blank" rel="noopener">
+                  Open the original file
+                </a>
+              </p>
+            ) : null}
             {ws.attachments.length === 0 ? (
               <p className="muted small">No photo or PDF attached. That is fine — evidence is optional.</p>
             ) : null}

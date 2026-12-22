@@ -338,3 +338,33 @@ variable "ops_check_enabled" {
   type        = bool
   default     = true
 }
+
+# --- v1.1 scan worker ------------------------------------------------------------
+variable "worker_cpu" {
+  description = "Fargate CPU units for one scan worker task (1024 = 1 vCPU). It prepares page images, so it needs a little more than idle."
+  type        = number
+  default     = 512
+}
+
+variable "worker_memory" {
+  description = "Fargate memory (MiB) for one scan worker task."
+  type        = number
+  default     = 1024
+}
+
+variable "worker_desired_count" {
+  description = "Number of scan worker tasks. 0 until the anthropic-api-key secret has a value; then 1 is enough (jobs are claimed safely if there are more). With 0, scans are still split by hand."
+  type        = number
+  default     = 0
+}
+
+variable "scan_effort" {
+  description = "How hard Claude works on each reading: low, medium or high."
+  type        = string
+  default     = "medium"
+
+  validation {
+    condition     = contains(["low", "medium", "high"], var.scan_effort)
+    error_message = "scan_effort must be low, medium or high."
+  }
+}

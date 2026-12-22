@@ -11,7 +11,7 @@
 # folder. The live database and files are not touched.
 set -eu
 if [ "${CONFIRM:-}" != "RESTORE" ] || [ -z "${BACKUP:-}" ]; then
-  echo "To restore, stop the app first (docker compose stop app), then run:" >&2
+  echo "To restore, stop the app first (docker compose stop app worker), then run:" >&2
   echo '  $env:BACKUP="haulage-YYYYMMDD-HHMMSS"; $env:CONFIRM="RESTORE"; docker compose run --rm restore' >&2
   exit 1
 fi

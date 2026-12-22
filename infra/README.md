@@ -1,4 +1,4 @@
-# AWS infrastructure (C01 plan, C02 monitoring)
+# AWS infrastructure (C01 plan, C02 monitoring, C03 scan worker)
 
 > **NOT APPLIED — nothing has been created in AWS.**
 > This folder is a reviewed-on-paper plan. It has only been checked offline with
@@ -24,19 +24,21 @@ infra/terraform/
 | Entry point             | ALB, HTTPS 443 (your ACM certificate), HTTP 80 → 301 to HTTPS | Same, ALB deletion protection on       |
 | Web app                 | ECS Fargate service, **1 task**, 0.5 vCPU / 1 GB        | **2 tasks**, 0.5 vCPU / 1 GB each             |
 | Migrations              | Separate one-off task definition (`npm run db:migrate`) | Same                                          |
+| Scan worker (v1.1)      | ECS Fargate service, **0 tasks** until the Anthropic key is set, then 1 task, 0.5 vCPU / 1 GB; no load balancer; reaches the Anthropic API over HTTPS through the NAT gateway | Same |
 | Images                  | ECR repository, immutable tags, scan on push            | Same                                          |
 | Database                | RDS PostgreSQL 18, **db.t4g.micro**, single AZ, encrypted, private, deletion protection | **db.t4g.small Multi-AZ**, Performance Insights |
 | Files (evidence, PDFs)  | Private S3 bucket, versioned, SSE-S3, TLS-only, **no expiry rules** (tax records ≥ 6 years) | Same |
 | Sign-in                 | Cognito user pool + OIDC app client, admin-created users only | Same                                    |
-| Secrets                 | Secrets Manager: RDS-managed DB password, `BETTER_AUTH_SECRET`, Cognito client secret | Same |
-| Access                  | Separate ECS execution role and task role (S3 evidence bucket + own secrets only) | Same     |
+| Secrets                 | Secrets Manager: RDS-managed DB password, `BETTER_AUTH_SECRET`, Cognito client secret, Anthropic API key (worker only) | Same |
+| Access                  | Separate ECS execution role and task role (S3 evidence bucket + own secrets only); the worker has its own execution role, the only one that can read the Anthropic key | Same     |
 | Alerts                  | CloudWatch alarms (ALB 5xx, unhealthy targets, RDS CPU / free storage / connections) → SNS | Same + Container Insights |
 | App check (v1.0)        | Hourly `npm run ops:check` task (EventBridge Scheduler); alarms when it stops, finds a problem, or financial exceptions stay open a day; AWS Backup job failures → SNS | Same |
 | Backups                 | RDS PITR 14 days; AWS Backup vault in ca-central-1: daily 14 d, monthly 90 d | daily 35 d, monthly 7 years |
 | Cross-region copy       | Off (variable; goes to **ca-west-1** if enabled)        | Off (same)                                    |
 | CI deploy role          | Optional GitHub OIDC role (only if `github_repository` is set) | Same                                   |
 
-Not included (v1.1): scan worker, Textract, SQS/queues.
+v1.1 adds the scan worker. It reads tickets with Claude through Anthropic's API instead of Textract, and uses
+a PostgreSQL table as its queue instead of SQS (see ASSUMPTIONS.md, "Scanning (v1.1)").
 
 Monitoring, restore, rollback and the monthly cost assumptions are in [RUNBOOK.md](RUNBOOK.md).
 After a deploy, the Deploy workflow runs the app check; the Rollback workflow
@@ -72,6 +74,9 @@ Do staging first. Commands are for AWS CloudShell (bash, in the AWS console, in 
 6. **Set the auth secret once** (the value never enters Terraform state):
    `aws secretsmanager put-secret-value --secret-id haulage-staging/better-auth-secret --secret-string "$(openssl rand -base64 48)"`
 7. **Point DNS** for the host name at the `alb_dns_name` output.
+   **Scan worker (v1.1), only once AI reading is approved:** set the Anthropic key without leaving it in the
+   shell history, then raise the worker to 1 task (`worker_desired_count = 1` in `terraform.tfvars`, plan, review, apply):
+   `read -rs KEY && aws secretsmanager put-secret-value --secret-id haulage-staging/anthropic-api-key --secret-string "$KEY" && unset KEY`
 8. **Push the image to ECR** (tag `bootstrap`, matching `image_tag`):
    `aws ecr get-login-password | docker login --username AWS --password-stdin <ecr_repository_url host>`, then
    `docker build -t <ecr_repository_url>:bootstrap .` and `docker push <ecr_repository_url>:bootstrap`.
@@ -89,6 +94,8 @@ Do staging first. Commands are for AWS CloudShell (bash, in the AWS console, in 
 
 - **File storage:** the app writes attachments to `FILE_STORAGE_DIR`, which on Fargate is temporary task disk.
   The S3 adapter (`S3_BUCKET_EVIDENCE` is already passed) must exist before real records are stored.
+- **Scan worker files:** the worker reads uploaded scans and writes each ticket's PDF. Web and worker tasks do not
+  share a disk, so the S3 adapter above is also needed before the worker runs in AWS.
 - **Database TLS:** `DATABASE_URL` is built at container start from the RDS secret with `sslmode=verify-full`.
   The image must include the Amazon RDS CA bundle at `/app/certs/rds-global-bundle.pem` (`NODE_EXTRA_CA_CERTS`).
 - **Password rotation:** RDS rotates the managed master password (default every 7 days); running tasks keep the
@@ -108,13 +115,17 @@ Do staging first. Commands are for AWS CloudShell (bash, in the AWS console, in 
 | Public IPv4 addresses      |    ~$11 |       ~$15 | $0.005/h each: ALB 2 + NAT 1 (staging) / ALB 2 + NAT 2 (production)         |
 | Application Load Balancer  |    ~$22 |       ~$25 | ~$0.025/h + under 1 LCU average                                            |
 | ECS Fargate (web)          |    ~$20 |       ~$40 | 0.5 vCPU + 1 GB ≈ $0.027/h per task, 730 h; 1 vs 2 tasks                   |
+| ECS Fargate (scan worker)  |  $0–20 |     $0–20 | Same size, 1 task when AI reading is on; $0 while it is 0 tasks             |
 | RDS instance               |    ~$13 |       ~$53 | db.t4g.micro single-AZ ≈ $0.018/h; db.t4g.small Multi-AZ ≈ $0.072/h        |
 | RDS storage (gp3)          |     ~$3 |       ~$13 | ~$0.127/GB-month; 20 GB single-AZ vs 50 GB doubled for Multi-AZ           |
 | AWS Backup snapshots       |   ~$1–3 |      ~$3–8 | ~$0.095/GB-month, a few GB of real data, incremental; grows with 7-year monthly copies |
-| Secrets Manager            |     ~$1 |        ~$1 | 3 secrets × $0.40                                                          |
+| Secrets Manager            |     ~$2 |        ~$2 | 4 secrets × $0.40                                                          |
 | CloudWatch (logs, alarms, Container Insights) | ~$3 | ~$10 | 1–3 GB logs/month, 6 alarms; Container Insights in production only |
 | ECR, S3, SNS, Cognito      |     ~$2 |        ~$4 | Few GB of images and files; Cognito free tier (< 10,000 monthly users)     |
-| **Total (rough)**          | **~$115** | **~$245** | Excludes Route 53 (~$0.50/zone), data transfer beyond free tier, Extended Support, taxes |
+| **Total (rough)**          | **~$116** | **~$246** | Scan worker at 0 tasks. Excludes Route 53 (~$0.50/zone), data transfer beyond free tier, Extended Support, taxes |
+
+Claude API usage for reading scans is billed by Anthropic, not AWS, and is not in this table. Settings → Scanning
+sets a monthly limit, and Reports → Scanning shows the estimated cost.
 
 Biggest staging lever: the NAT gateway and public IPv4 addresses (~40% of staging). Staging can be scaled to 0 tasks
 and the database stopped (up to 7 days at a time) when unused; the NAT gateway and ALB still bill.

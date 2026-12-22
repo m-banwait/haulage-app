@@ -1,0 +1,124 @@
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type Page } from "@playwright/test";
+import { ticketPdf } from "../scanFixtures";
+import { isoDate, signIn } from "./helpers";
+
+async function setTheme(page: Page, name: "Light" | "Dark") {
+  const done = page.waitForResponse((r) => r.url().includes("/api/preferences/theme"));
+  await page.getByRole("group", { name: "Colour theme" }).first().getByRole("button", { name }).click();
+  await done;
+}
+
+async function seriousA11yIssues(page: Page): Promise<string[]> {
+  const r = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    // The PDF inside the viewer is the browser's own plugin, not the app's page.
+    .exclude(".scan-viewer")
+    .analyze();
+  return r.violations
+    .filter((v) => v.impact === "serious" || v.impact === "critical")
+    .map((v) => `${v.id}: ${v.nodes[0]?.target.join(" ")}`);
+}
+
+async function bothThemes(page: Page) {
+  for (const theme of ["Light", "Dark"] as const) {
+    await setTheme(page, theme);
+    expect(await seriousA11yIssues(page), `${theme} theme`).toEqual([]);
+  }
+  await setTheme(page, "Light");
+}
+
+test("a multi-ticket PDF is read into one draft per ticket and checked side by side", async ({ page }) => {
+  await signIn(page);
+
+  // Settings → Scanning: approve how images are handled, then turn reading on.
+  await page.goto("/settings/scanning");
+  await page.getByLabel("I approve sending this company's ticket images to Anthropic to be read").check();
+  await page.getByLabel(/Read new scans with AI/).check();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Scanning settings saved.")).toBeVisible();
+  await expect(page.getByText("✓ Approved")).toBeVisible();
+
+  // Upload one PDF: two tickets on page 1, one on page 2 (invented test data).
+  const date = isoDate(-3);
+  const t = (n: string) => ({
+    ticket_issuer: "E2E Scale House",
+    ticket_number: n,
+    service_date: date,
+    quantity: "3",
+    quantity_unit: "loads",
+  });
+  const pdf = await ticketPdf(
+    [["Invented ticket E2E-701", "Invented ticket E2E-702"], ["Invented ticket E2E-703"]],
+    {
+      both: {
+        tickets: [
+          { pages: [1], region: "top half", fields: t("E2E-701") },
+          { pages: [1], region: "bottom half", fields: t("E2E-702") },
+          { pages: [2], fields: t("E2E-703") },
+        ],
+      },
+    },
+  );
+  await page.goto("/scans/new");
+  await page.getByLabel("Choose scanned ticket files").setInputFiles({
+    name: "e2e-batch.pdf",
+    mimeType: "application/pdf",
+    buffer: pdf,
+  });
+  await expect(page.getByText("e2e-batch.pdf")).toBeVisible();
+  await page.getByRole("button", { name: "Upload 1" }).click();
+  await expect(page.getByText(/Drafts to check · 3 drafts/)).toBeVisible({ timeout: 30_000 });
+
+  // The scan: three tickets, the pages of each, and the original kept.
+  await page.getByRole("link", { name: /^SC-\d+$/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: /SC-\d+/ })).toBeVisible();
+  const tickets = page.locator("section[aria-labelledby=tickets-h]");
+  await expect(tickets.locator("tbody tr")).toHaveCount(3);
+  await expect(tickets.getByRole("link", { name: "p. 1" })).toHaveCount(2);
+  await expect(page.getByRole("link", { name: "Open the original" })).toBeVisible();
+  await bothThemes(page);
+
+  // Check the first draft beside its pages, then move straight to the next one.
+  await page.getByRole("link", { name: "Check drafts (3)" }).click();
+  await expect(page.getByRole("heading", { name: "Check against the image" })).toBeVisible();
+  await expect(page.locator("iframe.scan-viewer")).toHaveAttribute("src", /\/api\/files\//);
+  await expect(page.getByRole("textbox", { name: "Ticket number", exact: true })).toHaveValue("E2E-701");
+  await bothThemes(page);
+  await page.getByRole("button", { name: "Save draft" }).click();
+  await expect(page.getByText(/saved\. Next ticket from the same scan\./)).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Ticket number", exact: true })).toHaveValue("E2E-702");
+
+  // The scan is in the list; the drafts are in the work register, which uses compact rows.
+  await page.goto("/scans?view=all");
+  await expect(page.locator("table.dense tbody tr").first()).toContainText("e2e-batch.pdf");
+  await page.goto("/workslips?q=E2E-70");
+  await expect(page.locator("table.dense tbody tr")).toHaveCount(3);
+  await bothThemes(page);
+});
+
+test("the Overview leads with money for people who see it", async ({ page }) => {
+  await signIn(page);
+  await expect(page.getByRole("link", { name: /^Invoiced in / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Receipts in / })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Open invoices at / })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Fleet on the job" })).toBeVisible();
+  await expect(page.getByRole("img", { name: /^Invoiced per week/ })).toBeVisible();
+  await bothThemes(page);
+});
+
+test("a clerk's Overview keeps the work counts and shows no money", async ({ page }) => {
+  await signIn(page, "clerk@demo.test");
+  await expect(page.getByRole("link", { name: /^Workslips this month/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Invoiced in / })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Fleet on the job" })).toBeVisible();
+});
+
+test("the scanning pages have no serious accessibility issues in either theme", async ({ page }) => {
+  await signIn(page);
+  for (const path of ["/scans?view=all", "/scans/new", "/settings/scanning", "/reports?tab=scanning"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await bothThemes(page);
+  }
+});

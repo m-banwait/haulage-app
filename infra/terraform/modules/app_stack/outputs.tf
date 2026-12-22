@@ -51,6 +51,15 @@ output "auth_secret_arn" {
   value       = aws_secretsmanager_secret.auth.arn
 }
 
+output "anthropic_secret_arn" {
+  description = "v1.1 scan worker. Set its value once, only when AI reading is approved (see infra/README.md)."
+  value       = aws_secretsmanager_secret.anthropic.arn
+}
+
+output "worker_service_name" {
+  value = aws_ecs_service.worker.name
+}
+
 output "evidence_bucket_name" {
   value = aws_s3_bucket.evidence.bucket
 }
