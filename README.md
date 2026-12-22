@@ -1,4 +1,4 @@
-# Haulage app — v0.5
+# Haulage app — v1.0
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
 manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, customer
@@ -6,6 +6,11 @@ receipts applied ticket by ticket, with statements and aging, and driver and bro
 invoices and input tax credits, and GST/HST returns with period close. If you file GST/HST in
 QuickBooks Online or other software, return preparation can be turned off and the app keeps only
 the GST/HST reports.
+
+v1.0 adds what you need to start using it for real: a fleet comparison report, imports for your
+customers, drivers, brokers, sites, jobs and rates, opening balances from your previous system, a
+launch checklist with sign-offs, a daily check after going live, restoring from a backup, rolling
+back to the previous version, and a full data export.
 
 Everything runs on this computer only. Nothing is sent to the internet.
 
@@ -73,21 +78,105 @@ Run these in PowerShell, inside the app folder.
 | --- | --- |
 | Stop the app (your data is kept) | `docker compose stop` |
 | Start it again | `docker compose up -d` |
-| Install a new version I give you (data is kept) | `docker compose up -d --build` |
+| Install a new version I give you (data is kept) | See "Install a new version" below |
 | Back up everything | `docker compose run --rm backup` |
+| Prove the newest backup can be restored | `docker compose run --rm restore-check` |
+| Check the app's health, backups and open problems | `docker compose exec app npm run ops:check` |
 | Reset the demo company only | `docker compose run --rm reset-demo` |
 | See what the app is doing if something goes wrong | `docker compose logs app --tail 50` |
 
-**Back up** saves two files in the `backups` folder, both named with the date and time (UTC):
-
-- a `.dump` file holds the database, with all companies;
-- a `-files.tar.gz` file holds attached photos and PDFs.
-
-Keep each pair together. Copy them somewhere safe, such as a USB drive. Restoring from a backup is
-part of v1.0. Until then, ask for help if you ever need to restore.
-
 **Reset the demo company** reloads Ridgeline Haulage (Demo) Ltd. with fresh sample data. It never
 touches any other company. The database itself refuses to delete a company that is not the demo.
+
+## Backups, restore and new versions
+
+### Back up
+
+```powershell
+docker compose run --rm backup
+```
+
+This saves three files in the `backups` folder, named with the date and time (UTC), for example
+`haulage-20261222-093152`:
+
+- `.dump` holds the database, with every company and its full change history;
+- `-files.tar.gz` holds PDFs, photos, attachments, logos and GST/HST return packages;
+- `.sha256` holds fingerprints that prove the other two files have not changed.
+
+Keep the three files together. Copy them somewhere safe, such as a USB drive, at least once a week.
+**Settings → Backups and restore** shows when the last backup was taken.
+
+### Prove a backup can be restored
+
+Do this once a month, and after every new version:
+
+```powershell
+docker compose run --rm restore-check
+```
+
+It restores the newest backup into a separate scratch copy. It checks that every PDF and attachment
+matches its fingerprint, and that every locked GST/HST return still matches the restored figures,
+line by line. Your live data is not changed. It ends with **RESTORE CHECK PASSED**, and the result
+appears in **Settings → Backups and restore**. To check an older backup, run
+`$env:BACKUP="haulage-20261222-093152"` first, then the same command.
+
+### Restore a backup
+
+Restoring replaces **every company's** data with the backup's. Anything entered after that backup
+is no longer in the app, although it is kept in a safety copy. Only do this if the data is damaged.
+
+1. Stop the app:
+
+   ```powershell
+   docker compose stop app
+   ```
+
+2. Restore, using the name of the backup you want (without `.dump`):
+
+   ```powershell
+   $env:BACKUP="haulage-20261222-093152"; $env:CONFIRM="RESTORE"; docker compose run --rm restore
+   ```
+
+   It first saves a safety backup of the current data (`pre-restore-…` in the `backups` folder).
+   It then restores into a new database and swaps it in. The old database is kept under the name
+   it prints (`haulage_before_restore_…`).
+
+3. Clear the two settings so they are not reused by mistake, then start the app:
+
+   ```powershell
+   Remove-Item Env:BACKUP, Env:CONFIRM
+   docker compose up -d
+   ```
+
+4. Check it: `docker compose exec app npm run ops:check` should end with **RESULT: OK**.
+
+To undo a restore, restore the safety backup the same way, with
+`$env:BACKUP="pre-restore-…"` and the name it printed.
+
+### Install a new version
+
+1. Back up: `docker compose run --rm backup`
+2. Keep the current version, so you can go back to it:
+
+   ```powershell
+   docker tag haulage-app:local haulage-app:previous
+   ```
+
+3. Install the new version: `docker compose up -d --build`
+
+### Go back to the previous version (rollback)
+
+If a new version misbehaves:
+
+```powershell
+docker compose stop app
+docker tag haulage-app:previous haulage-app:local
+docker compose up -d --no-build
+```
+
+Everything you entered with the new version stays in the database. Database changes are only ever
+added, never removed, so the previous version simply ignores what it does not know. To move
+forward again later, run `docker compose up -d --build`.
 
 ## Set up your real company
 
@@ -109,6 +198,83 @@ reset never touches them.
 
 When you no longer need the demo sign-in hint on the sign-in page, delete the line
 `SHOW_DEMO_LOGIN: "true"` in `docker-compose.yml`. Then run `docker compose up -d`.
+
+## Start using the app for real (launch)
+
+**Settings → Launch** guides you from setup to your first live day. Try every step in the demo
+company first. Then do it in your own company.
+
+### 1. Choose the cutover date
+
+On **Settings → Launch**, under **Cutover date**, pick the first day the app keeps your records.
+Work before that day stays in your previous system. Only what is still open on that day comes in
+as opening balances (step 3).
+
+### 2. Import your lists
+
+**Settings → Imports** has a tab each for customers, drivers, brokers, sites, jobs, customer rates
+and pay rates. Trucks are imported from **Fleet → Import**.
+
+1. Choose **Download template** and fill it in with a spreadsheet program. Save it as CSV.
+2. Choose the file, then **Check file**. Every row is shown as new, already in the app, already
+   imported, or with an error explaining what to fix.
+3. Choose **Add …**. Rows with errors and rows already in the app are skipped. Importing the same
+   file again adds nothing twice.
+
+Import in the order of the tabs: sites before jobs, and customers before jobs and rates.
+
+### 3. Bring in opening balances
+
+**Settings → Launch → Opening balances** brings in what your previous system still had open on the
+cutover date. One CSV file holds:
+
+- each **unpaid or part-paid ticket**, on its original invoice, with its original invoice number;
+  how much the customer already paid on it; whether its GST/HST was already reported on a return;
+  and whether the driver or broker was already paid;
+- **money received but not applied**, such as a cheque you have not matched yet.
+
+Then:
+
+1. Choose **Download template**, fill it in, then **Check file**. Compare the totals shown (open
+   amount, tax already reported, unapplied money) with your previous system's aged receivables.
+2. Choose **Post … rows**. The whole file goes in together, or nothing does if any row has an error.
+   GST/HST that was already reported is marked as reported and is never reported again.
+3. Open the batch, compare it once more, describe what you checked, and choose **Mark checked and
+   release held pay**. Until then, driver and broker pay for these tickets is held.
+
+If nothing was open at cutover, sign off **No opening balances to bring in** instead.
+
+### 4. Owners, backups and sign-offs
+
+Still on **Settings → Launch**:
+
+- **Owners:** choose who looks after each kind of open item: GST/HST items, unpaid work, unmatched
+  receipts, backups and period close.
+- **Backups:** take a backup and run the restore check (see above).
+- **Sign-offs:** each one records who checked what, and when. The business checks are a sample
+  invoice and receipt, a parallel run against your previous system with no unexplained
+  differences, training, and a restore rehearsal. Two checks belong to your accountant. The app
+  cannot do these for you. It only records them.
+
+The **Launch readiness** panel keeps these apart: what the app checks by itself, what your business
+signs off, what your accountant signs off, filing with the CRA (always outside the app), and hosting.
+
+### 5. Go live
+
+When every required check is green, enter who authorized it under **Go live** and choose **Record
+go-live**. Only one company on this computer can be live (the demo does not count).
+
+### 6. After going live
+
+- Sign off your **first live invoice, receipt and driver or broker bill** once you have checked
+  each one.
+- Every day until the end of the first GST/HST period, open **Daily reconciliation**. Each figure
+  (open invoices, unapplied money, bills owing and this period's GST/HST) is worked out two ways,
+  and they should match. Save the check for the day. If there is a difference, the app asks you to
+  explain it.
+
+The setup and launch checklist also shows on the **Overview**. Choose **Hide** to remove it; it
+comes back from **Settings → Launch**.
 
 ## Add your company logo
 
@@ -425,6 +591,35 @@ both files, every attached document and an index). Before approval they are mark
   was reported. If a filed return itself was wrong, your accountant amends it with the CRA.
 - **Wrong filing record:** use **Correct the filing record** with a reason.
 
+## Fleet comparison
+
+**Reports → Fleet comparison** shows one row per truck, your own trucks first, then each broker's,
+with a subtotal for each group and a total. Archived trucks are included.
+
+- **Work in the period** lists tickets by their service date. **Money as of** decides which
+  invoices, payments and driver or broker payments count. For example, last month's work as of
+  today shows everything paid since.
+- **Money moved in the period** lists what was invoiced, received and paid out in the period, by
+  the date it happened.
+- Filter by trucks (mine or brokered), status (active or archived) and customer.
+
+Money is matched ticket by ticket. An invoice that covers two trucks is never split by guesswork.
+The **Check against company totals** table below shows each figure added up from the truck rows
+and worked out from the company's own records. Every difference should be 0. Choose a truck to see
+its own page. **Download CSV** gives the same rows, totals and checks, each row stating its date basis.
+
+People without billing rights, such as office clerks, see tickets and quantities only: no money on
+screen or in the download.
+
+## Exports and history
+
+- **Settings → Exports:** choose who may download financial files (reports, aging, GST/HST CSVs):
+  anyone who can see the report, or Administrators only. **Download company data (ZIP)** saves
+  every record of your company as CSV files, with a list of what is inside. Use it for your own
+  records or to move to other software. PDFs and attachments are in the backup, not in this ZIP.
+- **Reports → Audit history** and **Settings → History** show who changed what, and when. Filter by
+  person, kind of record and dates, and download it as CSV.
+
 ## Where the data is
 
 Docker keeps the data in two storage areas, called volumes, on this computer:
@@ -469,10 +664,17 @@ npm run e2e            # browser tests on port 3100 (uses the haulage_e2e databa
 The tests use only made-up data. Screenshots at 1440, 1024, 768 and 390 px in both themes are written
 to `test-results/screenshots`.
 
-`infra/` holds a Terraform plan for an AWS staging environment. It has not been applied. See
-`infra/README.md`.
+Monitoring: `npm run ops:check` prints the database, migration, backup and open-exception status
+and exits with code 1 if something needs attention. `GET /api/ops/status` returns the same as JSON
+when the `OPS_TOKEN` setting (24 characters or more) is set and sent as a Bearer token. It answers
+404 when the setting is not set.
+
+`infra/` holds a Terraform plan for AWS staging and production, with monitoring. It has not been
+applied. See `infra/README.md` and `infra/RUNBOOK.md` (deploy, monitoring, restore, rollback and
+monthly cost assumptions).
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1 to v0.5 cover, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
+See [STATUS.md](STATUS.md) for what v0.1 to v1.0 cover, [LAUNCH-READINESS.md](LAUNCH-READINESS.md)
+for what is checked and what still needs people, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

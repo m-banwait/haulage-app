@@ -914,91 +914,137 @@ export async function approveWorkslip(
               : "Only workslips in review can be approved. Submit it for review first.",
           );
         }
-        const { rev, payee, resolution, blockers } = await reviewState(tx, ctx, ws);
-        if (blockers.length > 0) {
-          throw new AppError(
-            "validation",
-            `${ws.number} cannot be approved yet: ${blockers.map((b) => b.message).join(" ")}`,
-            undefined,
-            { blockers },
-          );
-        }
-        // The single payee: the ticket's company driver, or the broker from the truck's assignment.
-        let option: {
-          assignment_id: string | null;
-          assignment_type: "drivered" | "brokered";
-          driver_id: string | null;
-          broker_id: string | null;
-          payee_name: string;
-          driver_source: DriverSource | null;
-        };
-        if (payee?.kind === "drivered") {
-          const d = await tx.one<{ display_name: string }>(sql`
-            SELECT display_name FROM driver WHERE id = ${rev.driver_id} AND company_id = ${ctx.companyId}`);
-          const now = payee.suggestion?.suggested ?? null;
-          // Revisions saved before drivers by day carry no source: they came from the default.
-          const source: DriverSource =
-            rev.driver_source ?? (now && now.driver_id === rev.driver_id ? now.source : "ticket");
-          option = {
-            assignment_id: source === "default" ? (now?.assignment_id ?? null) : null,
-            assignment_type: "drivered",
-            driver_id: rev.driver_id,
-            broker_id: null,
-            payee_name: d.display_name,
-            driver_source: source,
-          };
-        } else {
-          const o = (resolution as Extract<AssignmentResolution, { status: "resolved" }>).option;
-          option = { ...o, driver_source: null };
-        }
-        // Strict one-payee rule (also enforced by the database).
-        if (option.assignment_type === "drivered" && (!option.driver_id || option.broker_id)) {
-          throw validation("Drivered work needs exactly one company driver and no broker.");
-        }
-        if (option.assignment_type === "brokered" && (!option.broker_id || option.driver_id)) {
-          throw validation("Brokered work needs exactly one broker and no driver.");
-        }
-        const customerRateId = await findCustomerRateId(tx, ctx.companyId, {
-          customerId: rev.customer_id!,
-          jobId: rev.job_id,
-          materialId: rev.material_id,
-          unitId: rev.unit_id!,
-          date: rev.service_date!,
-        });
-        const payeeRateId = await findPayeeRateId(tx, ctx.companyId, {
-          driverId: option.driver_id,
-          brokerId: option.broker_id,
-          unitId: rev.unit_id!,
-          date: rev.service_date!,
-        });
-        const approval = await tx.one<{ id: string }>(sql`
-          INSERT INTO workslip_approval (company_id, workslip_id, revision_id, revision_no, approved_by, ticket_reference,
-            service_date, customer_id, job_id, truck_id, unit_number, assignment_id, assignment_type, driver_id, broker_id,
-            payee_name, driver_source, billing_basis, quantity, unit_id, normalized_quantity, normalized_unit,
-            customer_rate_id, payee_rate_id)
-          VALUES (${ctx.companyId}, ${ws.id}, ${rev.id}, ${rev.revision_no}, ${ctx.userId},
-            ${rev.ticket_number ?? `Internal: ${ws.number}`}, ${rev.service_date}, ${rev.customer_id}, ${rev.job_id},
-            ${rev.truck_id}, ${rev.unit_number}, ${option.assignment_id}, ${option.assignment_type}, ${option.driver_id},
-            ${option.broker_id}, ${option.payee_name}, ${option.driver_source}, ${rev.billing_basis}, ${rev.quantity}, ${rev.unit_id},
-            ${rev.normalized_quantity}, ${rev.normalized_unit}, ${customerRateId}, ${payeeRateId})
-          RETURNING id`);
-        await tx.exec(sql`
-          UPDATE workslip SET status = 'approved', revision = revision + 1, updated_at = now(), updated_by = ${ctx.userId}
-          WHERE id = ${ws.id}`);
-        await logEvent(tx, ctx, ws.id, "approved", {
-          revisionNo: rev.revision_no,
-          details: {
-            payee: option.payee_name,
-            assignment_type: option.assignment_type,
-            driver_source: option.driver_source,
-            customer_rate_missing: customerRateId === null,
-            pay_rate_missing: payeeRateId === null,
-          },
-        });
-        return { approvalId: approval.id };
+        return approveInTx(tx, ctx, ws);
       },
     );
   });
+}
+
+/** The approval itself, inside the caller's transaction (the workslip is locked and in review). */
+async function approveInTx(
+  tx: Db,
+  ctx: Ctx,
+  ws: LockedWorkslip,
+  extra: Record<string, unknown> = {},
+): Promise<{ approvalId: string }> {
+  const { rev, payee, resolution, blockers } = await reviewState(tx, ctx, ws);
+  if (blockers.length > 0) {
+    throw new AppError(
+      "validation",
+      `${ws.number} cannot be approved yet: ${blockers.map((b) => b.message).join(" ")}`,
+      undefined,
+      { blockers },
+    );
+  }
+  // The single payee: the ticket's company driver, or the broker from the truck's assignment.
+  let option: {
+    assignment_id: string | null;
+    assignment_type: "drivered" | "brokered";
+    driver_id: string | null;
+    broker_id: string | null;
+    payee_name: string;
+    driver_source: DriverSource | null;
+  };
+  if (payee?.kind === "drivered") {
+    const d = await tx.one<{ display_name: string }>(sql`
+        SELECT display_name FROM driver WHERE id = ${rev.driver_id} AND company_id = ${ctx.companyId}`);
+    const now = payee.suggestion?.suggested ?? null;
+    // Revisions saved before drivers by day carry no source: they came from the default.
+    const source: DriverSource =
+      rev.driver_source ?? (now && now.driver_id === rev.driver_id ? now.source : "ticket");
+    option = {
+      assignment_id: source === "default" ? (now?.assignment_id ?? null) : null,
+      assignment_type: "drivered",
+      driver_id: rev.driver_id,
+      broker_id: null,
+      payee_name: d.display_name,
+      driver_source: source,
+    };
+  } else {
+    const o = (resolution as Extract<AssignmentResolution, { status: "resolved" }>).option;
+    option = { ...o, driver_source: null };
+  }
+  // Strict one-payee rule (also enforced by the database).
+  if (option.assignment_type === "drivered" && (!option.driver_id || option.broker_id)) {
+    throw validation("Drivered work needs exactly one company driver and no broker.");
+  }
+  if (option.assignment_type === "brokered" && (!option.broker_id || option.driver_id)) {
+    throw validation("Brokered work needs exactly one broker and no driver.");
+  }
+  const customerRateId = await findCustomerRateId(tx, ctx.companyId, {
+    customerId: rev.customer_id!,
+    jobId: rev.job_id,
+    materialId: rev.material_id,
+    unitId: rev.unit_id!,
+    date: rev.service_date!,
+  });
+  const payeeRateId = await findPayeeRateId(tx, ctx.companyId, {
+    driverId: option.driver_id,
+    brokerId: option.broker_id,
+    unitId: rev.unit_id!,
+    date: rev.service_date!,
+  });
+  const approval = await tx.one<{ id: string }>(sql`
+      INSERT INTO workslip_approval (company_id, workslip_id, revision_id, revision_no, approved_by, ticket_reference,
+        service_date, customer_id, job_id, truck_id, unit_number, assignment_id, assignment_type, driver_id, broker_id,
+        payee_name, driver_source, billing_basis, quantity, unit_id, normalized_quantity, normalized_unit,
+        customer_rate_id, payee_rate_id)
+      VALUES (${ctx.companyId}, ${ws.id}, ${rev.id}, ${rev.revision_no}, ${ctx.userId},
+        ${rev.ticket_number ?? `Internal: ${ws.number}`}, ${rev.service_date}, ${rev.customer_id}, ${rev.job_id},
+        ${rev.truck_id}, ${rev.unit_number}, ${option.assignment_id}, ${option.assignment_type}, ${option.driver_id},
+        ${option.broker_id}, ${option.payee_name}, ${option.driver_source}, ${rev.billing_basis}, ${rev.quantity}, ${rev.unit_id},
+        ${rev.normalized_quantity}, ${rev.normalized_unit}, ${customerRateId}, ${payeeRateId})
+      RETURNING id`);
+  await tx.exec(sql`
+      UPDATE workslip SET status = 'approved', revision = revision + 1, updated_at = now(), updated_by = ${ctx.userId}
+      WHERE id = ${ws.id}`);
+  await logEvent(tx, ctx, ws.id, "approved", {
+    revisionNo: rev.revision_no,
+    details: {
+      payee: option.payee_name,
+      assignment_type: option.assignment_type,
+      driver_source: option.driver_source,
+      customer_rate_missing: customerRateId === null,
+      pay_rate_missing: payeeRateId === null,
+      ...extra,
+    },
+  });
+  return { approvalId: approval.id };
+}
+
+/**
+ * L02 · A ticket brought in from the previous system at cutover: entered, checked by the same
+ * rules as any ticket (one payee, truck on the work date, duplicates) and approved in one step.
+ * The caller holds the transaction and has checked the importer's rights.
+ */
+export async function createOpeningTicket(
+  tx: Db,
+  ctx: Ctx,
+  input: EntryInput,
+  note: Record<string, unknown>,
+): Promise<{ id: string; number: string; approvalId: string }> {
+  const entry = parseInput(entrySchema, input);
+  const { values } = await buildRevision(tx, ctx, entry);
+  const number = await nextNumber(tx, ctx.companyId);
+  const created = await tx.one<{ id: string }>(sql`
+    INSERT INTO workslip (company_id, number, status, created_by, updated_by, submitted_at, submitted_by)
+    VALUES (${ctx.companyId}, ${number}, 'in_review', ${ctx.userId}, ${ctx.userId}, now(), ${ctx.userId})
+    RETURNING id`);
+  await insertRevision(tx, ctx, created.id, 1, values);
+  await logEvent(tx, ctx, created.id, "created", { revisionNo: 1, details: { number, ...note } });
+  // Several tickets for one truck and day are normal on an old invoice. A ticket with a different
+  // number is a separate ticket; a ticket with the same number still stops the import.
+  for (const d of await findDuplicates(tx, ctx, created.id)) {
+    if (d.match_type !== "same_work" || d.decision) continue;
+    await tx.exec(sql`
+      INSERT INTO duplicate_decision (company_id, workslip_id, other_workslip_id, decision, reason, decided_by)
+      VALUES (${ctx.companyId}, ${created.id}, ${d.id}, 'distinct',
+        ${`Opening balance: ticket ${entry.ticket_number ?? "?"} has its own number in the previous system, so it is not ${d.number}.`},
+        ${ctx.userId})`);
+  }
+  const ws = await lockWorkslip(tx, ctx, created.id);
+  const { approvalId } = await approveInTx(tx, ctx, ws, note);
+  return { id: created.id, number, approvalId };
 }
 
 // ---------------------------------------------------------------------------

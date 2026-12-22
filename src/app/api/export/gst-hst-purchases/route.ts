@@ -1,5 +1,6 @@
 import { purchasesCsv } from "@/domain/gstReports";
 import { routeCtx, routeError } from "@/server/documentRoutes";
+import { requireFinancialExport } from "@/server/exports";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,7 @@ export async function GET(req: Request) {
   if (ctx instanceof Response) return ctx;
   const period = new URL(req.url).searchParams.get("period") ?? "";
   try {
+    await requireFinancialExport(ctx);
     const r = await purchasesCsv(ctx, period);
     return new Response(r.text, {
       headers: {

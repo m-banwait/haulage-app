@@ -1,6 +1,7 @@
 import { AGING_BUCKETS, AGING_LABEL, agingAsOf } from "@/domain/collections";
 import { isIsoDate, todayIn } from "@/lib/dates";
 import { routeCtx, routeError } from "@/server/documentRoutes";
+import { requireFinancialExport } from "@/server/exports";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +13,7 @@ export async function GET(req: Request) {
   const today = todayIn(ctx.timezone);
   const asOf = isIsoDate(raw) && raw <= today ? raw : today;
   try {
+    await requireFinancialExport(ctx);
     const aging = await agingAsOf(ctx, asOf);
     const esc = (v: string) => {
       let s = v;

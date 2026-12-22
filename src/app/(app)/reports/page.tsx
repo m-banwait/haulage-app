@@ -1,5 +1,7 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { BillReports } from "@/components/bill-reports";
+import { FleetReportView } from "@/components/fleet-report";
 import { ReceiptReports } from "@/components/receipt-reports";
 import { canSeeBills } from "@/domain/payables";
 import {
@@ -33,6 +35,7 @@ import { requireCtx } from "@/server/session";
 export const metadata = { title: "Reports" };
 
 const TABS = [
+  { key: "fleet", label: "Fleet comparison" },
   { key: "quantities", label: "Quantities by unit" },
   { key: "backlog", label: "Review backlog" },
   { key: "duplicates", label: "Duplicate decisions" },
@@ -40,6 +43,7 @@ const TABS = [
   { key: "invoicing", label: "Invoicing" },
   { key: "receipts", label: "Receipts and balances" },
   { key: "bills", label: "Bills and payees" },
+  { key: "audit", label: "Audit history" },
 ] as const;
 
 type TabKey = (typeof TABS)[number]["key"];
@@ -75,20 +79,32 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
   const ctx = await requireCtx();
   if (!can(ctx, "reports.view")) return <Forbidden what="reports" />;
   const params = await readParams(searchParams);
+  // The "Audit history" tab is a link to Settings → History; send old ?tab=audit links there too.
+  if (params.tab === "audit") redirect("/settings/history");
   const tabs = TABS.filter(
     (t) =>
       (t.key !== "invoicing" || can(ctx, "invoice.manage")) &&
       (t.key !== "receipts" || can(ctx, "receipt.post") || can(ctx, "receipt.reverse")) &&
-      (t.key !== "bills" || canSeeBills(ctx)),
+      (t.key !== "bills" || canSeeBills(ctx)) &&
+      (t.key !== "audit" || can(ctx, "audit.view")),
   );
-  const tab: TabKey = tabs.some((t) => t.key === params.tab) ? (params.tab as TabKey) : "quantities";
+  const tab: TabKey =
+    tabs.some((t) => t.key === params.tab) && params.tab !== "audit" ? (params.tab as TabKey) : "fleet";
   return (
     <>
-      <PageHeader title="Reports" subtitle="Work, review, invoicing, collection and pay reports." />
+      <PageHeader
+        title="Reports"
+        subtitle="Fleet comparison, work, review, invoicing, collection and pay reports, and the audit history."
+      />
       <Tabs
         current={tab}
-        tabs={tabs.map((t) => ({ key: t.key, label: t.label, href: `/reports?tab=${t.key}` }))}
+        tabs={tabs.map((t) => ({
+          key: t.key,
+          label: t.label,
+          href: t.key === "audit" ? "/settings/history" : `/reports?tab=${t.key}`,
+        }))}
       />
+      {tab === "fleet" ? <FleetReportView ctx={ctx} params={params} /> : null}
       {tab === "quantities" ? <Quantities ctx={ctx} params={params} /> : null}
       {tab === "backlog" ? <Backlog ctx={ctx} /> : null}
       {tab === "duplicates" ? <Duplicates ctx={ctx} /> : null}

@@ -1,32 +1,48 @@
 # Implementation status
 
-**Current target: v0.5 — GST/HST returns and period close.** Built and checked on 22 December 2026.
-v1.0 (fleet reconciliation, restore and deployment) has not started.
+**Current target: v1.0 — company launch.** Built and checked on 22 December 2026. This is the last
+version in the plan. Launching your own company still needs the business, accountant and hosting
+steps in [LAUNCH-READINESS.md](LAUNCH-READINESS.md).
 
 v0.1 (company setup and manual entry), v0.2 (invoicing) and v0.3 (receipts) were finished on
-21 December 2026, and v0.4 (driver and broker bills) on 22 December 2026. Added on request after
-v0.1: full use of wide and ultrawide screens, and a company logo. Added on request after v0.5
-(22 December 2026): GST/HST return preparation can be turned off, and any driver can be put on
-any company truck for a day. See the next section.
+21 December 2026, and v0.4 (driver and broker bills) and v0.5 (GST/HST returns) on 22 December 2026.
+Added on request after v0.1: full use of wide and ultrawide screens, and a company logo. Added on
+request after v0.5: GST/HST return preparation can be turned off, and any driver can be put on any
+company truck for a day.
 
-Evidence for every row below, as of the additions after v0.5:
+Evidence for every row below, as of v1.0:
 
 | Check | Result |
 | --- | --- |
 | Type check (`npm run typecheck`) | Pass |
 | Lint (`npm run lint`) | Pass, no warnings |
 | Formatting (`npm run format:check`) | Pass |
-| Unit and database tests (`npm test`) | 224 pass (26 of them for v0.5, 24 for the additions after it) |
+| Unit and database tests (`npm test`) | 255 pass (31 of them for v1.0, in `launch.test.ts`) |
 | Production build (`npm run build`) | Pass |
-| Browser tests (`npm run e2e`) | 46 pass (7 of them for v0.5, 4 for the additions after it) |
-| Docker (`docker compose up -d --build`) | After v0.5: backup taken first, database changes 0010 and 0011 applied by themselves; sign-in, GST/HST settings and returns, fleet, a truck's Drivers tab, drivers and the new workslip form checked on port 3000; your own company's records compared before and after (leaving out only the new columns) and unchanged; both companies start with return preparation on. At v0.5: backup taken first. Database change 0009 applied by itself. Healthy; sign-in, every tab of a return, the three downloads, GST/HST settings and the old sales tax register link checked on port 3000. Your own company's records were compared before and after, leaving out only the new columns, and are unchanged. Both companies keep tax records for 6 years by default. |
-| AWS plan (`terraform validate`) | Not changed in v0.5 (passed at v0.4); not applied |
+| Browser tests (`npm run e2e`) | 57 pass (11 of them for v1.0, in `launch.spec.ts`) |
+| Docker (`docker compose up -d --build`) | At v1.0: backup taken first and the old version kept as `haulage-app:previous`; database change 0012 applied by itself; your own company's records compared before and after (leaving out only the new columns) and unchanged. Backup, restore check (12 of 12 files, database restored), restore with the database swap (rehearsed on a scratch database), rollback (the v0.5 image started against a v1.0 database of test data: migrations "up to date", sign-in, Overview, invoices with opening balances, receipts, reports, fleet and GST/HST pages load) and `npm run ops:check` all run on this computer. Your live data was not touched by the rehearsals. |
+| AWS plan (`terraform validate`) | Pass for staging and production, with the v1.0 monitoring added; `terraform fmt` clean. Not applied. |
 
 Test files:
 
 - `tests/unit/` covers dates, quantities, money and HST rounding, the GST/HST calendar and roles.
 - `tests/integration/` covers database rules, using the `haulage_test` database.
 - `tests/e2e/` holds the Playwright browser tests.
+
+## v1.0 workplan items
+
+| ID | What it covers | Main code | Tests | Outstanding |
+| --- | --- | --- | --- | --- |
+| **FL04** (v1.0 part) | Fleet comparison: one row per truck, own trucks then each broker, subtotals and total, archived trucks included. Two date bases: work by service date with money "as of" a cutoff, or money moved by transaction date. Money is joined ticket by ticket (invoice lines, allocations less reversals, bill payments and payments made before the customer paid). Each figure is checked against the company's own records for the same tickets. CSV with the same rows, totals and checks. People without billing, receipt or bill rights see no money on screen or in the CSV. Drill-down to the truck, which links its tickets, invoices, receipts and bills. | `src/domain/fleetReport.ts`, `src/components/fleet-report.tsx`, `/api/export/fleet`, Reports → Fleet comparison | "joins money ticket by ticket: 07 collected $500, 08 collected $50 with $350 open", "drafts a bill for 07's driver only", "keeps the earlier driver and number after a new driver, a renumber and the settlement", "keeps archived trucks in the comparison", "shows a non-finance user no money on screen or in the export", "counts them as without agreed pay instead of failing"; e2e "one row per truck…", "a clerk sees work counts but no money" | None |
+| **T07** (v1.0 part) | Opening balances and the tax already reported: each opening invoice line records the base and GST/HST already reported in the previous system, which the register never reports again; tax not yet reported goes to the open period of the invoice date, once. A credit note on an opening invoice is reported in the period it is issued. Earlier activity of a mid-period start that is not an open ticket (other sales, credits claimed or not yet claimed) is entered as outside entries or supplier invoices, as in v0.5. | `0012_launch.sql` (`reported_before_*`, new `sales_tax_event_check`), `src/domain/openingBalances.ts` | "posts original invoices, keeps reported tax out of the register…", "never posts the same file or the same row twice", "credits a reported opening invoice once, in the current period", "balances every daily figure both ways" | None |
+| **L01** | Imports with a preview for customers, drivers, brokers, sites, jobs, customer rates and pay rates (trucks since v0.1), each row going through the same function as the form. Inactive records, names already in the app, bad references and replayed files are shown before anything is added. A launch check refuses duplicate active names. | `src/domain/directoryImport.ts`, `src/components/csv-import.tsx`, Settings → Imports | "previews, creates once, and recognises a replayed file", "flags names already in the app and rows with bad references", "imports sites and then jobs that name them"; e2e "directory import previews, adds and then recognises the same file" | The sample invoice and receipt are a business sign-off |
+| **L02** | Cutover date; one CSV of open tickets on their original invoices (original numbers kept), money paid on them before cutover (an opening receipt applied only where the file says), unapplied cash, tax already reported, and whether the driver or broker was already paid. All or nothing; a file is posted once and each row once. Pay is held until someone marks the batch checked, so nothing is drafted from an unchecked import. Opening invoices carry a PDF that says it is a record of the previous system's invoice. | `src/domain/openingBalances.ts`, `createOpeningTicket`, `openingObligation`, `releaseOpeningHolds`, Settings → Launch → Opening balances | "needs a cutover date…", "previews every row with totals…", "refuses the whole file while any row has an error", "records pay already made and holds the rest…", "drafts pay only after someone checks the batch", "keeps opening receipts out of the period's money received"; e2e "cutover, opening balances and the batch check" | Open driver and broker bills from the previous system are paid there; the file records whether each ticket's pay was made |
+| **L03** | Parallel rehearsal: the launch page holds the sign-offs (sample documents, parallel run with no unexplained differences, accountant validation, CRA details). The daily reconciliation works out open invoices, unapplied money, bills owing and the period's GST/HST two ways each. | `src/domain/launch.ts` | "refuses to go live until every required check passes…", "records one daily reconciliation per day…" | The rehearsal itself and the accountant's validation are done by people |
+| **L04** | Restore check: restores the newest backup into a scratch database and folder, checks every stored file's SHA-256, recomputes every locked return from the restored registers and compares it line by line, and records the result. Restore: safety backup first, restore into a new database, swap, keep the old one. Rollback: run the previous image; migrations are additive and older code ignores newer ones. Dated company data export (ZIP of CSVs with a manifest). Export rights per company. | `scripts/restore/*.sh`, `scripts/restore-verify.ts`, `docker-compose.yml`, `src/domain/backups.ts`, `src/domain/dataExport.ts`, `src/server/exports.ts`, Settings → Backups and restore, Settings → Exports | "passes when every file and locked return matches", "fails when an invoice PDF is missing", "lets an administrator limit financial downloads…", "exports every company table with a manifest…"; e2e "backups, exports and the company data download"; Docker rehearsal (see the evidence table) | None on this computer |
+| **L05** | Owners for the five kinds of open item; sign-offs; go-live recorded with who authorized it, only when every required check passes, and only one non-demo company live; first live invoice, receipt and bill to check; daily reconciliation until the end of the first period. | `src/domain/launch.ts`, Settings → Launch | "guards the cutover date", "needs a note when a check is not needed", "launches one company at a time", "is for administrators only" | Training, the go-live decision and the first-period checks are done by people |
+| **C02** | Monitoring: `npm run ops:check` and `/api/ops/status` (token only) report database, migrations, backups and unresolved financial exceptions as counts. AWS plan: an hourly check task with alarms when it stops, finds a problem or financial exceptions stay open for a day; AWS Backup failures to the alarm topic. Deploy runs the check after each release; a Rollback workflow points the service at an earlier image. Runbook with monthly cost assumptions. Company isolation, private files and report totals are covered by earlier tests. | `src/domain/ops.ts`, `scripts/ops-check.ts`, `infra/terraform/modules/app_stack/ops.tf`, `.github/workflows/rollback.yml`, `infra/RUNBOOK.md` | "reports database, migrations, backups and open financial exceptions as counts"; `terraform validate`; local rehearsal in the evidence table | Nothing is deployed to AWS; that needs your authorization |
+| **UI06** | Overview: invoiced and received for the period (opening receipts left out), open invoices and draft bills at a chosen date, a 13-week chart of invoicing and receipts with a table view and links, working trucks by ownership, links from every total, and a setup and launch checklist that can be hidden. | `src/domain/overview.ts`, `src/components/weekly-chart.tsx`, `src/app/(app)/page.tsx` | e2e "Overview shows the weekly chart with a table, and the checklist can be hidden" | None |
+| **Accessibility** | Axe WCAG 2.2 AA scan of every new page in System mode with a light and a dark operating system; 200% zoom (720 × 450) without sideways scrolling; keyboard: skip link first, visible focus, scrollable tables reachable by keyboard; reduced motion turns transitions off. | `src/app/globals.css` | `launch.spec.ts` "v1.0 accessibility" (5 tests) | None |
 
 ## Added on request after v0.5
 
@@ -134,23 +150,25 @@ What `appearance.spec.ts` checks:
 
 What UI01 still needs:
 
-- Checks for 200% zoom, reduced motion and a full keyboard walk-through have not been run yet. The styles support reduced motion, and focus rings are visible, but neither is tested.
+- 200% zoom, reduced motion and keyboard checks were added in v1.0 (see the v1.0 table).
 - The invoice builder (v0.2), the receipt screen (v0.3) and the bill page (v0.4) keep their totals in a panel beside the lines.
 
-## Not in v0.5 (by plan)
+## Not in v1.0 (by plan)
 
+- Deploying to AWS. The plan, monitoring, deploy and rollback workflows are written and validated
+  offline only. Nothing has been created in AWS.
 - Filing or paying with the CRA from the app. Returns are filed and paid outside the app and
   recorded here.
 - The Quick Method worksheet. A Quick Method company prepares its return with its accountant.
 - Amending a filed return. Later corrections go in the open period; amendments are made with the
   CRA.
-- Fleet comparison and reconciliation reports and deployment (v1.0).
 - Part payments to a driver or broker, and paying several bills with one payment record.
 - Sending money from the app. Bills are paid outside the app and recorded here.
 - Writing off a customer invoice as a bad debt in the receivables, refunds paid back to a customer,
   and receipts in other currencies. The tax part of a bad debt or a recovery is entered as an
   outside entry on the return.
 - Sending email from the app. Invoices, receipts and statements are downloaded and sent by you.
-- Restoring from a backup (v1.0, L04). The backup command already saves the database and the
-  attachments.
-- AI, OCR, a mobile app and driver accounts. None are in v1.0 at all.
+- Importing open driver or broker bills from the previous system. The opening file records whether
+  each ticket's pay was already made; anything still owed is paid in the previous system or through a
+  new bill after the batch is checked.
+- AI, OCR, a mobile app and driver accounts (v1.1 and later).

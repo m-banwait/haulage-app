@@ -15,6 +15,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "db:migrate": "tsx --env-file-if-exists=.env.local scripts/migrate.ts",
+    "ops:check": "tsx --env-file-if-exists=.env.local scripts/ops-check.ts",
     "db:seed-demo": "tsx --env-file-if-exists=.env.local scripts/demo.ts ensure",
     "db:reset-demo": "tsx --env-file-if-exists=.env.local scripts/demo.ts reset",
     "test": "vitest run",

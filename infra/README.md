@@ -1,4 +1,4 @@
-# AWS infrastructure (C01 plan)
+# AWS infrastructure (C01 plan, C02 monitoring)
 
 > **NOT APPLIED — nothing has been created in AWS.**
 > This folder is a reviewed-on-paper plan. It has only been checked offline with
@@ -31,11 +31,17 @@ infra/terraform/
 | Secrets                 | Secrets Manager: RDS-managed DB password, `BETTER_AUTH_SECRET`, Cognito client secret | Same |
 | Access                  | Separate ECS execution role and task role (S3 evidence bucket + own secrets only) | Same     |
 | Alerts                  | CloudWatch alarms (ALB 5xx, unhealthy targets, RDS CPU / free storage / connections) → SNS | Same + Container Insights |
+| App check (v1.0)        | Hourly `npm run ops:check` task (EventBridge Scheduler); alarms when it stops, finds a problem, or financial exceptions stay open a day; AWS Backup job failures → SNS | Same |
 | Backups                 | RDS PITR 14 days; AWS Backup vault in ca-central-1: daily 14 d, monthly 90 d | daily 35 d, monthly 7 years |
 | Cross-region copy       | Off (variable; goes to **ca-west-1** if enabled)        | Off (same)                                    |
 | CI deploy role          | Optional GitHub OIDC role (only if `github_repository` is set) | Same                                   |
 
 Not included (v1.1): scan worker, Textract, SQS/queues.
+
+Monitoring, restore, rollback and the monthly cost assumptions are in [RUNBOOK.md](RUNBOOK.md).
+After a deploy, the Deploy workflow runs the app check; the Rollback workflow
+(`.github/workflows/rollback.yml`) points the service back at an earlier image without touching the
+database.
 
 ## Validate offline (Windows PowerShell, Docker Desktop)
 

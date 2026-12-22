@@ -1810,3 +1810,56 @@ export async function correctEarlySettlement(ctx: Ctx, settlementId: string, inp
     return reconcilePayables(tx, ctx, [s.workslip_id], "early payment corrected");
   });
 }
+
+// ---------------------------------------------------------------------------------- Opening balances (L02)
+
+export const OPENING_HOLD_PREFIX = "Opening balance:";
+
+/**
+ * Pay for a ticket brought in from the previous system at cutover. A ticket the previous system
+ * already paid gets its payment recorded, so it is never proposed again. Any other ticket is held
+ * until finance checks the opening balances: nothing is drafted from an unchecked import.
+ */
+export async function openingObligation(
+  tx: Db,
+  ctx: Ctx,
+  workslipId: string,
+  opts: { paidBefore: boolean; paidOn: string; amountCents: number | null; reference: string },
+): Promise<{ obligationId: string; settled: boolean }> {
+  const ap = (await liveApprovals(tx, ctx.companyId, [workslipId])).get(workslipId);
+  if (!ap) throw validation("The opening ticket was not approved.");
+  const settings = await readBillSettings(tx, ctx.companyId);
+  const o = await createObligation(tx, ctx, ap, settings.payee_terms_days);
+  if (opts.paidBefore) {
+    const amount = opts.amountCents ?? (o.net_cents === null ? null : centsOf(o.net_cents));
+    if (amount === null || amount <= 0) {
+      throw validation(
+        `${ap.workslip_number}: the previous system paid the ${payeeTypeOf(ap)}, but there is no amount. Fill in payee_paid_amount.`,
+      );
+    }
+    await tx.exec(sql`
+      INSERT INTO obligation_settlement (company_id, obligation_id, settled_on, method_name, reference, amount_cents,
+        reason, recorded_by)
+      VALUES (${ctx.companyId}, ${o.id}, ${opts.paidOn}, 'Previous system', ${opts.reference}, ${amount},
+        'Paid in the previous system before cutover (opening balance)', ${ctx.userId})`);
+    return { obligationId: o.id, settled: true };
+  }
+  await tx.exec(sql`
+    INSERT INTO payable_hold (company_id, obligation_id, reason, detail, owner, created_by)
+    VALUES (${ctx.companyId}, ${o.id}, 'manual',
+      ${`${OPENING_HOLD_PREFIX} check this ticket's pay against the previous system. The hold is lifted when the opening balances are marked checked.`},
+      'Finance', ${ctx.userId})
+    ON CONFLICT (obligation_id, reason) WHERE resolved_at IS NULL DO NOTHING`);
+  return { obligationId: o.id, settled: false };
+}
+
+/** Lifts the opening-balance holds of these tickets and lets fully paid ones join a draft bill. */
+export async function releaseOpeningHolds(tx: Db, ctx: Ctx, workslipIds: string[], resolution: string) {
+  if (workslipIds.length === 0) return reconcilePayables(tx, ctx, [], resolution);
+  await tx.exec(sql`
+    UPDATE payable_hold h SET resolved_at = now(), resolved_by = ${ctx.userId}, resolution = ${resolution}
+    FROM payable_obligation o
+    WHERE h.obligation_id = o.id AND o.company_id = ${ctx.companyId} AND o.workslip_id = ANY(${workslipIds}::uuid[])
+      AND h.reason = 'manual' AND h.resolved_at IS NULL AND h.detail LIKE ${`${OPENING_HOLD_PREFIX}%`}`);
+  return reconcilePayables(tx, ctx, workslipIds, resolution);
+}

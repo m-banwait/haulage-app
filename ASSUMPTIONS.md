@@ -300,6 +300,107 @@ These are pilot defaults from the workplan. All can be changed later.
 - The reports-only figures are what is recorded in the app (tax charged less input tax credits),
   not a return. They leave out anything recorded only in the other software, and the screen says so.
 
+## Launch (v1.0)
+
+### Fleet comparison
+
+- **Work in the period** selects approved tickets by service date. Money is "as of" a cutoff that
+  is never earlier than the end of the period: invoice lines live on the cutoff (issued by then,
+  not credited by then), allocations less reversals dated by then, and payments to drivers and
+  brokers dated by then. **Money moved in the period** selects by transaction date instead.
+- A truck's row shows the unit number it had on the last day of the period, with its other numbers
+  listed as "was …". Each ticket keeps the driver, broker and number recorded when it was approved.
+- Agreed pay is the bill line, else the ticket's pay obligation, else the pay rate in force on the
+  work date. A ticket with no rate yet counts as "without agreed pay", never as $0, and is left out
+  of the margin.
+- Money columns depend on rights: sales for invoice rights, collections for receipt rights, pay for
+  bill rights, margin only with all of them and rate rights. Without any, the report shows tickets
+  and quantities only, and the CSV has no money columns.
+
+### Imports
+
+- Each imported row goes through the same function as the form, with a request key made from the
+  file's fingerprint and the row number, so importing the same file twice adds nothing twice.
+- A name already in the app is shown as "Already in the app" and skipped, never updated. Changes to
+  existing records are made in the app.
+- References (customer, site, job, payee, unit) are matched by name, code or legal name. An
+  ambiguous name is an error, never a guess.
+
+### Opening balances
+
+- The cutover date is the first day the app keeps the records. Every date in the opening file must
+  be before it. The cutover date cannot change once opening balances are posted or the company is
+  live.
+- An opening invoice keeps its original number and date. It is marked as an opening balance, and its
+  PDF says it is a record of the previous system's invoice, not a new one. Its tax code is
+  "OPENING" and its rate is worked out from the file's net and tax.
+- GST/HST marked as already reported is stored on each line as reported before, so the sales
+  register never reports it again. Tax not yet reported goes into the open period of the original
+  invoice date. If that period is locked, the row is refused: the file must say the tax was
+  reported.
+- Money paid before cutover becomes one opening receipt per invoice (number `OB-` and the original
+  invoice number), dated the day before cutover, applied only to the tickets and amounts the file
+  gives. It uses an inactive "Previous system" payment method. Opening receipts are left out of
+  "received" on the Overview, because that money came in before the app.
+- Unapplied cash becomes a receipt marked as an overpayment, with the reason that it came in before
+  cutover and any GST/HST on it was handled in the previous system. It is applied to tickets in the
+  app like any other unapplied money.
+- For each ticket the file says whether the driver or broker was already paid. If yes, the payment is
+  recorded (from the file's amount, or the pay rate) and never proposed again. If no, the ticket's
+  pay is held until someone marks the batch checked. Only then can fully paid tickets join a draft
+  bill.
+- Several tickets for the same truck and day on an old invoice are normal. A ticket with its own
+  number is recorded as a separate ticket, with the reason, instead of stopping the import as a
+  possible duplicate. A ticket number already approved for the same customer is refused.
+- A brokered truck that shares a number with your own truck needs the broker column. A blank broker
+  means your own truck.
+- The whole file is posted in one transaction, or nothing is. A file is posted once (by its
+  SHA-256), and each row once (customer, original invoice and ticket).
+- A mid-period start: open tickets come in through this file. Other activity of the same period
+  before cutover (other sales, credits) is entered on the return as outside entries, as in v0.5.
+  Input tax credits already claimed stay in the previous returns. Credits not yet claimed are
+  entered as supplier invoices or outside entries in the period they are claimed.
+
+### Going live
+
+- Going live records who authorized it. It does not switch posting on or off: the app works the same
+  before and after, so you can rehearse in the demo company and in your own company before cutover.
+- Going live is refused while any required automated check fails or any required sign-off before
+  going live is missing. Only one company that is not the demo can be live on this computer.
+- Sign-offs are never edited. A later "reopen" with a reason replaces the state and keeps the
+  history. "Not needed" also needs a reason.
+- The daily reconciliation works out each figure two ways: open invoices by invoice and by line,
+  unapplied money by receipt and in total, bills owing by bill and by line, and the period's
+  GST/HST from invoices and credit notes and from the register. It needs period-close rights and is
+  saved once a day. A difference needs a note.
+
+### Backups, restore, rollback and exports
+
+- A backup is the database dump, the files archive and a SHA-256 file, made together. The restore
+  check restores into a scratch database and folder, never the live ones.
+- A restore keeps the database it replaces (renamed) and takes a safety backup first, so a restore
+  can itself be undone.
+- Rollback means running the previous image. Database changes are additive, and the migration step
+  of an older version ignores newer migrations it does not know about. A change that cannot be
+  undone this way would need a restore instead, and would be called out when it is installed.
+- The company data export reads every table with a company column in one consistent snapshot, and
+  leaves out sign-in sessions and request logs. It lists people with their roles but no passwords.
+  PDFs and attachments are in the backup.
+- Export rights: "Anyone who can see a report can download it" (the default, as before v1.0) or
+  "Only Administrators download financial files". It applies to fleet, aging, sales tax, GST/HST
+  and audit downloads. The company data export is always Administrator-only.
+
+### Monitoring (C02)
+
+- The monitoring check reports counts only: database reachable and fast, every migration applied,
+  backup in the last 48 hours, a passing restore check in the last 30 days, and unresolved financial
+  exceptions (payable exceptions, receipts waiting for a tax decision, flagged GST/HST entries).
+  Holds and overdue invoices are ordinary work and are only listed.
+- In AWS, backups are made by RDS and AWS Backup, so the hourly check leaves the backup questions to
+  their own alarms.
+- `/api/ops/status` is off unless `OPS_TOKEN` (24 characters or more) is set. It answers 503 when
+  something needs attention, so a plain uptime monitor can alert.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The

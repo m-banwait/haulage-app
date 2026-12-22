@@ -916,7 +916,12 @@ async function insertReversal(
 // ---------------------------------------------------------------------------------- Receipt PDF (R04)
 
 /** Stores the next version of the customer receipt, showing the allocations as they are now. */
-async function storeReceiptVersion(tx: Db, ctx: Ctx, receiptId: string, reason: string): Promise<number> {
+export async function storeReceiptVersion(
+  tx: Db,
+  ctx: Ctx,
+  receiptId: string,
+  reason: string,
+): Promise<number> {
   const r = await tx.one<{
     number: string;
     customer_id: string;

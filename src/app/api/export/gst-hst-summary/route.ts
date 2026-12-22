@@ -1,5 +1,6 @@
 import { summaryCsv } from "@/domain/gstReports";
 import { routeCtx, routeError } from "@/server/documentRoutes";
+import { requireFinancialExport } from "@/server/exports";
 
 export const dynamic = "force-dynamic";
 
@@ -8,6 +9,7 @@ export async function GET() {
   const ctx = await routeCtx();
   if (ctx instanceof Response) return ctx;
   try {
+    await requireFinancialExport(ctx);
     const r = await summaryCsv(ctx);
     return new Response(r.text, {
       headers: {

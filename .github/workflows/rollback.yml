@@ -1,0 +1,138 @@
+# Roll the web service back to an earlier image (C02).
+#
+# NOTE: No remote repository exists yet. This workflow has never been run, and nothing has been
+# created in AWS. See infra/RUNBOOK.md before first use.
+#
+# What it does: points the web service (and the hourly check) at an image that is already in ECR,
+# waits until the service is stable, then runs the app check. It never runs migrations and never
+# touches the database: migrations are forward-only and additive, and older releases ignore newer
+# tables and columns. Every transaction posted since the release stays in the database.
+#
+# If a release ever needs its data changes undone, that is a database restore, not a rollback
+# (infra/RUNBOOK.md, "Restore"). Production waits for the reviewers of the "production" environment.
+
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target environment
+        type: choice
+        options:
+          - staging
+          - production
+        default: staging
+      image_tag:
+        description: Image tag to go back to (the git commit SHA of an earlier deploy)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ca-central-1
+
+jobs:
+  rollback:
+    name: Roll back ${{ inputs.environment }} to ${{ inputs.image_tag }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: ${{ inputs.environment }}
+    env:
+      PREFIX: haulage-${{ inputs.environment }}
+      IMAGE_TAG: ${{ inputs.image_tag }}
+
+    steps:
+      - name: Check configuration
+        env:
+          ROLE: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+        run: |
+          if [ -z "$ROLE" ]; then
+            echo "::error::Set the AWS_DEPLOY_ROLE_ARN variable for the '${{ inputs.environment }}' environment (Terraform output deploy_role_arn)."
+            exit 1
+          fi
+          if ! printf '%s' "$IMAGE_TAG" | grep -Eq '^[A-Za-z0-9._-]{1,128}$'; then
+            echo "::error::The image tag may only contain letters, digits, dots, dashes and underscores."
+            exit 1
+          fi
+
+      - name: Configure AWS credentials (OIDC, short-lived)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: haulage-rollback-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Find the earlier image
+        id: image
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: |
+          set -euo pipefail
+          REPO="$PREFIX-web"
+          if ! aws ecr describe-images --repository-name "$REPO" --image-ids imageTag="$IMAGE_TAG" >/dev/null 2>&1; then
+            echo "::error::Image $REPO:$IMAGE_TAG is not in ECR. Use the commit SHA of an earlier successful deploy."
+            exit 1
+          fi
+          echo "image=$REGISTRY/$REPO:$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch current web task definition
+        run: aws ecs describe-task-definition --task-definition "$PREFIX-web" --query taskDefinition > web-td.json
+
+      - name: Render web task definition with the earlier image
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: web-td.json
+          container-name: web
+          image: ${{ steps.image.outputs.image }}
+
+      - name: Update the web service and wait until stable
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          cluster: haulage-${{ inputs.environment }}
+          service: haulage-${{ inputs.environment }}-web
+          wait-for-service-stability: true
+          wait-for-minutes: 20
+
+      - name: Check the rolled-back release (npm run ops:check)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          CLUSTER="$PREFIX"
+          SERVICE="$PREFIX-web"
+          aws ecs describe-task-definition --task-definition "$PREFIX-ops" --query taskDefinition > ops-td.json
+          jq --arg IMG "$IMAGE" '.containerDefinitions[0].image = $IMG
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)' ops-td.json > ops-td-new.json
+          TD_ARN=$(aws ecs register-task-definition --cli-input-json file://ops-td-new.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          NETCFG=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+          TASK_ARN=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition "$TD_ARN" --network-configuration "$NETCFG" \
+            --started-by "gh-$GITHUB_RUN_ID" --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          aws logs get-log-events --log-group-name "/ecs/$PREFIX/ops" \
+            --log-stream-name "ops/ops/${TASK_ARN##*/}" --query 'events[].message' --output text || true
+          # An older release does not know newer migrations: "migrations not applied" cannot happen,
+          # but newer ones it does not know about are ignored. Any other problem fails the job.
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::The check after the rollback found a problem. Read the log above and infra/RUNBOOK.md."
+            exit 1
+          fi

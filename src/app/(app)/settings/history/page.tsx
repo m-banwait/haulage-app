@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { EmptyState, Forbidden, PageHeader } from "@/components/ui";
 import { auditEntityTypes, listAudit, type AuditRow } from "@/domain/reports";
-import { formatDateTime } from "@/lib/dates";
+import { formatDateTime, isIsoDate } from "@/lib/dates";
+import { withParams } from "@/components/ui";
+import { canExportFinancial } from "@/server/exports";
 import { can } from "@/server/context";
 import { readParams, type SearchParams } from "@/server/page";
 import { requireCtx } from "@/server/session";
@@ -30,6 +32,18 @@ const ENTITY_LABEL: Record<string, string> = {
   tax_filing_frequency: "Filing frequency",
   tax_reporting_period: "Reporting period",
   tax_rate: "Tax rate",
+  company_launch: "Company launch",
+  launch_signoff: "Launch sign-off",
+  opening_batch: "Opening balances",
+  billing_settings: "Invoice settings",
+  payment_method: "Payment method",
+  invoice: "Invoice",
+  receipt: "Receipt",
+  bill: "Bill",
+  supplier_document: "Supplier invoice",
+  tax_return_version: "GST/HST return",
+  tax_filing_record: "GST/HST filing",
+  tax_remittance: "GST/HST payment",
 };
 
 function entityHref(row: AuditRow): string | null {
@@ -81,13 +95,39 @@ export default async function HistoryPage({ searchParams }: { searchParams: Sear
   const params = await readParams(searchParams);
   const types = await auditEntityTypes(ctx);
   const entityType = params.type && types.includes(params.type) ? params.type : null;
-  const rows = await listAudit(ctx, { entityType, q: params.q, entityId: params.entity, limit: 300 });
+  const from = isIsoDate(params.from) ? params.from : null;
+  const to = isIsoDate(params.to) ? params.to : null;
+  const configuration = params.config === "1";
+  const [rows, mayExport] = await Promise.all([
+    listAudit(ctx, { entityType, q: params.q, entityId: params.entity, from, to, configuration, limit: 300 }),
+    canExportFinancial(ctx),
+  ]);
+  const filters = {
+    type: entityType ?? undefined,
+    q: params.q || undefined,
+    entity: params.entity || undefined,
+    from: from ?? undefined,
+    to: to ?? undefined,
+    config: configuration ? "1" : undefined,
+  };
+  const filtered = Boolean(entityType || params.q || params.entity || from || to || configuration);
   return (
     <>
       <PageHeader
-        title="Change history"
+        title={configuration ? "Configuration history" : "Change history"}
         crumbs={[{ href: "/settings", label: "Settings" }]}
-        subtitle="Every change in this company, newest first. Entries cannot be edited or deleted."
+        subtitle={
+          configuration
+            ? "Changes to company settings, people, rates, GST/HST setup and launch, newest first."
+            : "Every change in this company, newest first. Entries cannot be edited or deleted."
+        }
+        actions={
+          mayExport ? (
+            <a className="btn" href={withParams("/api/export/audit", filters, {})}>
+              Download CSV
+            </a>
+          ) : null
+        }
       />
       <form
         className="card filters"
@@ -110,12 +150,24 @@ export default async function HistoryPage({ searchParams }: { searchParams: Sear
           <label htmlFor="h-q">Person, action or detail</label>
           <input id="h-q" type="search" name="q" defaultValue={params.q} />
         </div>
+        <div className="field">
+          <label htmlFor="h-from">From</label>
+          <input id="h-from" type="date" name="from" defaultValue={from ?? ""} />
+        </div>
+        <div className="field">
+          <label htmlFor="h-to">To</label>
+          <input id="h-to" type="date" name="to" defaultValue={to ?? ""} />
+        </div>
+        <label className="check">
+          <input type="checkbox" name="config" value="1" defaultChecked={configuration} /> Settings changes
+          only
+        </label>
         {params.entity ? <input type="hidden" name="entity" value={params.entity} /> : null}
         <div className="row">
           <button className="btn btn-primary" type="submit">
             Apply
           </button>
-          {entityType || params.q || params.entity ? (
+          {filtered ? (
             <Link className="btn btn-ghost" href="/settings/history">
               Clear
             </Link>
@@ -124,9 +176,7 @@ export default async function HistoryPage({ searchParams }: { searchParams: Sear
       </form>
       <section className="card flush" aria-label="Changes">
         {rows.length === 0 ? (
-          <EmptyState
-            title={entityType || params.q ? "No changes match these filters" : "No changes recorded yet"}
-          />
+          <EmptyState title={filtered ? "No changes match these filters" : "No changes recorded yet"} />
         ) : (
           <div className="table-wrap tall">
             <table>

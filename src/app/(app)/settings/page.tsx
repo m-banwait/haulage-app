@@ -1,6 +1,10 @@
 import {
+  Archive,
   Boxes,
   Building2,
+  Download,
+  FileUp,
+  Rocket,
   DollarSign,
   FileText,
   HandCoins,
@@ -85,9 +89,16 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
       {
         href: "/settings/history",
         title: "Change history",
-        description: "Every change made in this company, by whom and when.",
+        description: "Every change made in this company, by whom and when. Filter to settings changes only.",
         icon: <History size={20} aria-hidden />,
         permission: "audit.view",
+      },
+      {
+        href: "/settings/exports",
+        title: "Exports",
+        description: "Who may download financial files, and a dated copy of every record of this company.",
+        icon: <Download size={20} aria-hidden />,
+        permission: "company.configure",
       },
       {
         href: "/companies/new",
@@ -95,6 +106,39 @@ const GROUPS: Array<{ title: string; items: Item[] }> = [
         description: "Set up another company. Its records are kept separate from this one.",
         icon: <Plus size={20} aria-hidden />,
         createsCompany: true,
+      },
+    ],
+  },
+  {
+    title: "Launch",
+    items: [
+      {
+        href: "/settings/launch",
+        title: "Launch",
+        description: "Cutover date, readiness checks, sign-offs, owners, going live and the daily check.",
+        icon: <Rocket size={20} aria-hidden />,
+        permission: "company.configure",
+      },
+      {
+        href: "/settings/launch/opening",
+        title: "Opening balances",
+        description: "Unpaid invoices, unapplied money and driver or broker pay from your previous system.",
+        icon: <FileUp size={20} aria-hidden />,
+        permission: "company.configure",
+      },
+      {
+        href: "/settings/imports",
+        title: "Imports",
+        description: "Customers, drivers, brokers, sites, jobs and rates from spreadsheets.",
+        icon: <FileUp size={20} aria-hidden />,
+        permission: "directory.manage",
+      },
+      {
+        href: "/settings/backups",
+        title: "Backups and restore",
+        description: "Backup status, restore checks, how to restore and how to roll back an update.",
+        icon: <Archive size={20} aria-hidden />,
+        permission: "company.configure",
       },
     ],
   },

@@ -4,9 +4,22 @@ import { invoicedByMonth, unbilledByCustomer } from "@/domain/billingReports";
 import { collectionsOverview } from "@/domain/collections";
 import { billsOverview } from "@/domain/payableViews";
 import { overviewStats } from "@/domain/reports";
-import { setupChecklist, setupIssues } from "@/domain/tax";
+import { cutoffBalances, launchChecklist, weeklyMoney } from "@/domain/overview";
+import { setupIssues } from "@/domain/tax";
+import { checklistVisibilityAction } from "@/app/actions/launch";
+import { ActionButton } from "@/components/forms";
+import { WeeklyChart } from "@/components/weekly-chart";
 import { listWorkslips, STATUS_LABEL, type WorkslipStatus } from "@/domain/workslips";
-import { addMonths, formatDate, formatMonth, formatShortDate, monthRange, todayIn } from "@/lib/dates";
+import {
+  addMonths,
+  compareDates,
+  formatDate,
+  formatMonth,
+  formatShortDate,
+  isIsoDate,
+  monthRange,
+  todayIn,
+} from "@/lib/dates";
 import { formatCents } from "@/lib/money";
 import { formatQuantity } from "@/lib/quantities";
 import { Dash, Notice, PageHeader, PayeeLabel, Stat, StatusBadge } from "@/components/ui";
@@ -25,22 +38,33 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
   const prev = addMonths(`${month}-01`, -1).slice(0, 7);
   const next = addMonths(`${month}-01`, 1).slice(0, 7);
   const isAdmin = can(ctx, "company.configure");
+  // The cutoff for balances and the 13-week chart: the chosen date, else today or the month's end.
+  const defaultCutoff = compareDates(end, today) < 0 ? end : today;
+  const cutoff =
+    isIsoDate(params.cutoff) && compareDates(params.cutoff, today) <= 0 ? params.cutoff : defaultCutoff;
 
   const billing = can(ctx, "invoice.manage");
-  const [stats, recent, checklist, issues, invoiced, unbilled, money, pay] = await Promise.all([
+  const [stats, recent, launch, issues, invoiced, unbilled, money, pay, balances, weeks] = await Promise.all([
     overviewStats(ctx, start, end),
     listWorkslips(ctx, {}, { sort: "number", dir: "desc", limit: 8 }),
-    isAdmin ? setupChecklist(ctx) : Promise.resolve([]),
+    isAdmin ? launchChecklist(ctx) : Promise.resolve(null),
     isAdmin || can(ctx, "tax.configure") ? setupIssues(ctx) : Promise.resolve([]),
     billing ? invoicedByMonth(ctx, 36) : Promise.resolve(null),
     billing ? unbilledByCustomer(ctx) : Promise.resolve(null),
     collectionsOverview(ctx, { start, end }),
     billsOverview(ctx),
+    cutoffBalances(ctx, cutoff),
+    billing && (can(ctx, "receipt.post") || can(ctx, "receipt.reverse"))
+      ? weeklyMoney(ctx, cutoff)
+      : Promise.resolve(null),
   ]);
+  const checklist = launch?.items ?? [];
+  const showChecklist = Boolean(launch && !launch.hidden && !launch.complete);
   const monthInvoiced = invoiced?.find((m) => m.month === month) ?? null;
   const waiting = unbilled?.reduce((s, u) => s + u.tickets - u.on_drafts, 0) ?? 0;
   const incomplete = checklist.filter((c) => !c.done);
   const range = `from=${start}&to=${end}`;
+  const cutoffText = cutoff === today ? "today" : formatDate(cutoff);
   const totalWork = Object.values(stats.counts).reduce((a, b) => a + b, 0);
 
   return (
@@ -60,6 +84,23 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         }
         actions={
           <>
+            <form method="get" className="row" aria-label="Balances as of">
+              <input type="hidden" name="month" value={month} />
+              <label htmlFor="cutoff" className="small">
+                As of
+              </label>
+              <input
+                id="cutoff"
+                type="date"
+                name="cutoff"
+                defaultValue={cutoff}
+                max={today}
+                className="input-sm"
+              />
+              <button className="btn btn-sm" type="submit">
+                Show
+              </button>
+            </form>
             <nav className="row" aria-label="Choose month">
               <Link className="btn btn-sm" href={`/?month=${prev}`} scroll={false}>
                 ← {formatMonth(prev)}
@@ -134,6 +175,23 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         </div>
       </section>
 
+      {weeks ? (
+        <section className="card stack" aria-labelledby="weekly-h">
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <h2 id="weekly-h">Invoicing and receipts by week</h2>
+            <span className="meta">13 weeks to {cutoffText}</span>
+          </div>
+          <WeeklyChart
+            points={weeks}
+            title={`Invoiced and received per week, 13 weeks to ${formatDate(cutoff)}`}
+          />
+          <p className="meta">
+            Invoiced: invoices by invoice date with GST/HST, less credit notes. Received: receipts by date
+            received, less reversals. Opening balances brought in at cutover are not counted as received.
+          </p>
+        </section>
+      ) : null}
+
       <div className="grid grid-main-side">
         <section className="card flush" aria-labelledby="recent">
           <div className="card-header">
@@ -194,11 +252,22 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
         </section>
 
         <div className="stack">
-          {isAdmin && incomplete.length > 0 ? (
+          {showChecklist ? (
             <section className="card" aria-labelledby="setup">
-              <h2 id="setup">Setup checklist</h2>
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h2 id="setup">Setup and launch checklist</h2>
+                <ActionButton
+                  action={checklistVisibilityAction}
+                  hidden={{ hide: "1" }}
+                  small
+                  pendingLabel="Hiding…"
+                >
+                  Hide
+                </ActionButton>
+              </div>
               <p className="meta">
-                {checklist.length - incomplete.length} of {checklist.length} done
+                {checklist.length - incomplete.length} of {checklist.length} done ·{" "}
+                <Link href="/settings/launch">Launch readiness</Link>
               </p>
               <ul className="checklist">
                 {checklist.map((c) => (
@@ -277,12 +346,17 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
                         {money.receiptsThisMonth} receipt{money.receiptsThisMonth === 1 ? "" : "s"}
                       </div>
                     </dd>
-                    <dt>Open invoices today</dt>
+                    <dt>Open invoices at {cutoffText}</dt>
                     <dd>
-                      <Link href="/reports?tab=receipts">{formatCents(money.open)}</Link>
+                      <Link href={`/reports?tab=receipts&as_of=${cutoff}`}>
+                        {formatCents(balances.open?.amount ?? money.open)}
+                      </Link>
                       <div className="meta">
-                        {money.openInvoices} invoice{money.openInvoices === 1 ? "" : "s"}
-                        {money.overdue > 0 ? ` · ${formatCents(money.overdue)} overdue` : ""}
+                        {balances.open?.invoices ?? money.openInvoices} invoice
+                        {(balances.open?.invoices ?? money.openInvoices) === 1 ? "" : "s"}
+                        {(balances.open?.overdue ?? 0) > 0
+                          ? ` · ${formatCents(balances.open!.overdue)} overdue`
+                          : ""}
                       </div>
                     </dd>
                     <dt>Unapplied money</dt>
@@ -299,6 +373,15 @@ export default async function OverviewPage({ searchParams }: { searchParams: Sea
               <div className="card-header">
                 <h2 id="pay-h">Driver and broker pay</h2>
               </div>
+              {balances.draftBills ? (
+                <p className="card-note small">
+                  Draft bills at {cutoffText}:{" "}
+                  <Link href="/bills/driver?view=draft">
+                    {balances.draftBills.bills} bill{balances.draftBills.bills === 1 ? "" : "s"},{" "}
+                    {formatCents(balances.draftBills.gross)}
+                  </Link>
+                </p>
+              ) : null}
               {pay.anything ? (
                 <div className="table-wrap">
                   <table>

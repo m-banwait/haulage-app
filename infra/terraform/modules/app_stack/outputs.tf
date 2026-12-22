@@ -24,6 +24,11 @@ output "migrate_task_family" {
   value = aws_ecs_task_definition.migrate.family
 }
 
+output "ops_task_family" {
+  description = "The hourly app check (npm run ops:check). Run it by hand after a deploy or restore."
+  value       = aws_ecs_task_definition.ops.family
+}
+
 output "private_subnet_ids" {
   value = aws_subnet.private[*].id
 }

@@ -4,6 +4,7 @@ output "ecs_cluster_name" { value = module.app.ecs_cluster_name }
 output "ecs_service_name" { value = module.app.ecs_service_name }
 output "web_task_family" { value = module.app.web_task_family }
 output "migrate_task_family" { value = module.app.migrate_task_family }
+output "ops_task_family" { value = module.app.ops_task_family }
 output "private_subnet_ids" { value = module.app.private_subnet_ids }
 output "tasks_security_group_id" { value = module.app.tasks_security_group_id }
 output "db_endpoint" { value = module.app.db_endpoint }

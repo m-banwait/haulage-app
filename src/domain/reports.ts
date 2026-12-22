@@ -175,19 +175,54 @@ export interface AuditRow {
   details: Record<string, unknown>;
 }
 
+/** Record types that are company configuration (Settings), for the configuration history (v1.0). */
+export const CONFIGURATION_TYPES = [
+  "company",
+  "company_tax_profile",
+  "company_launch",
+  "launch_signoff",
+  "billing_settings",
+  "bill_settings",
+  "receipt_settings",
+  "payment_method",
+  "customer_rate",
+  "payee_rate",
+  "payee_tax_registration",
+  "job",
+  "site",
+  "material",
+  "unit_of_measure",
+  "membership",
+  "tax_filing_frequency",
+  "tax_reporting_period",
+  "tax_rate",
+] as const;
+
 export async function listAudit(
   ctx: Ctx,
-  f: { entityType?: string | null; q?: string | null; entityId?: string | null; limit?: number },
+  f: {
+    entityType?: string | null;
+    q?: string | null;
+    entityId?: string | null;
+    from?: string | null;
+    to?: string | null;
+    configuration?: boolean;
+    limit?: number;
+  },
   tx: Db = db(),
 ): Promise<AuditRow[]> {
   requirePermission(ctx, "audit.view");
   const pattern = likePattern(f.q);
+  const tz = ctx.timezone;
   return tx.many<AuditRow>(sql`
     SELECT a.id::text, a.created_at, u.name AS actor_name, a.operation, a.entity_type, a.entity_id, a.revision, a.reason, a.details
     FROM audit_event a LEFT JOIN auth_user u ON u.id = a.actor_user_id
     WHERE a.company_id = ${ctx.companyId}
       ${f.entityType ? sql`AND a.entity_type = ${f.entityType}` : sql.empty}
       ${f.entityId && isUuid(f.entityId) ? sql`AND a.entity_id = ${f.entityId}` : sql.empty}
+      ${f.configuration ? sql`AND a.entity_type = ANY(${[...CONFIGURATION_TYPES]}::text[])` : sql.empty}
+      ${f.from ? sql`AND (a.created_at AT TIME ZONE ${tz})::date >= ${f.from}::date` : sql.empty}
+      ${f.to ? sql`AND (a.created_at AT TIME ZONE ${tz})::date <= ${f.to}::date` : sql.empty}
       ${pattern ? sql`AND (a.operation ILIKE ${pattern} OR u.name ILIKE ${pattern} OR a.reason ILIKE ${pattern} OR a.details::text ILIKE ${pattern})` : sql.empty}
     ORDER BY a.id DESC
     LIMIT ${f.limit ?? 200}`);

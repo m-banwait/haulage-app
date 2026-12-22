@@ -1,5 +1,6 @@
 import { registerCsv, salesTaxRegister } from "@/domain/billingReports";
 import { routeCtx, routeError } from "@/server/documentRoutes";
+import { requireFinancialExport } from "@/server/exports";
 
 export const dynamic = "force-dynamic";
 
@@ -9,6 +10,7 @@ export async function GET(req: Request) {
   if (ctx instanceof Response) return ctx;
   const period = new URL(req.url).searchParams.get("period") ?? "";
   try {
+    await requireFinancialExport(ctx);
     const reg = await salesTaxRegister(ctx, period);
     const name = `sales-tax-register-${reg.period.start_date}-to-${reg.period.end_date}.csv`;
     return new Response("\ufeff" + registerCsv(reg), {

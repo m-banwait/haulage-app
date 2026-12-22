@@ -150,3 +150,32 @@ jobs:
           service: haulage-${{ inputs.environment }}-web
           wait-for-service-stability: true
           wait-for-minutes: 20
+
+      - name: Check the running release (npm run ops:check)
+        env:
+          IMAGE: ${{ steps.image.outputs.image }}
+        run: |
+          set -euo pipefail
+          CLUSTER="$PREFIX"
+          SERVICE="$PREFIX-web"
+          # The hourly check runs the newest revision of this task, so it moves to the new image too.
+          aws ecs describe-task-definition --task-definition "$PREFIX-ops" --query taskDefinition > ops-td.json
+          jq --arg IMG "$IMAGE" '.containerDefinitions[0].image = $IMG
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes, .compatibilities,
+                  .registeredAt, .registeredBy, .deregisteredAt)' ops-td.json > ops-td-new.json
+          TD_ARN=$(aws ecs register-task-definition --cli-input-json file://ops-td-new.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          NETCFG=$(aws ecs describe-services --cluster "$CLUSTER" --services "$SERVICE" \
+            --query 'services[0].networkConfiguration' --output json)
+          TASK_ARN=$(aws ecs run-task --cluster "$CLUSTER" --launch-type FARGATE \
+            --task-definition "$TD_ARN" --network-configuration "$NETCFG" \
+            --started-by "gh-$GITHUB_RUN_ID" --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          aws logs get-log-events --log-group-name "/ecs/$PREFIX/ops" \
+            --log-stream-name "ops/ops/${TASK_ARN##*/}" --query 'events[].message' --output text || true
+          if [ "$EXIT_CODE" != "0" ]; then
+            echo "::error::The check after deploying found a problem. The new release IS running. Read the log above; if needed run the Rollback workflow (infra/RUNBOOK.md)."
+            exit 1
+          fi

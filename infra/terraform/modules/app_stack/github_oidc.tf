@@ -91,10 +91,11 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
-    sid     = "RunMigrationTask"
+    sid     = "RunMigrationAndCheckTasks"
     actions = ["ecs:RunTask"]
     resources = [
       "arn:${local.partition}:ecs:${local.region}:${local.account_id}:task-definition/${aws_ecs_task_definition.migrate.family}:*",
+      "arn:${local.partition}:ecs:${local.region}:${local.account_id}:task-definition/${aws_ecs_task_definition.ops.family}:*",
     ]
 
     condition {
@@ -129,9 +130,9 @@ data "aws_iam_policy_document" "deploy" {
   }
 
   statement {
-    sid       = "ReadMigrationLogs"
+    sid       = "ReadMigrationAndCheckLogs"
     actions   = ["logs:GetLogEvents", "logs:FilterLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.migrate.arn}:*"]
+    resources = ["${aws_cloudwatch_log_group.migrate.arn}:*", "${aws_cloudwatch_log_group.ops.arn}:*"]
   }
 }
 

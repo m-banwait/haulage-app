@@ -4,6 +4,9 @@
 #   Open:                        http://localhost:3000
 #   Stop (keeps your data):      docker compose stop
 #   Back up (database + files):  docker compose run --rm backup
+#   Prove a backup restores:     docker compose run --rm restore-check
+#   Restore (see README first):  docker compose stop app, then
+#                                $env:BACKUP="haulage-..."; $env:CONFIRM="RESTORE"; docker compose run --rm restore
 #   Reset ONLY the demo company: docker compose run --rm reset-demo
 #
 # Data lives in the Docker volumes "haulage_pgdata" (database) and "haulage_files" (attachments).
@@ -77,9 +80,10 @@ services:
       start_period: 20s
     restart: unless-stopped
 
-  # docker compose run --rm backup  -> writes two files to the backups folder, named with the date and
-  # time (UTC): haulage-YYYYMMDD-HHMMSS.dump (database) and haulage-YYYYMMDD-HHMMSS-files.tar.gz
-  # (attached photos and PDFs). Keep the pair together.
+  # docker compose run --rm backup  -> writes three files to the backups folder, named with the date
+  # and time (UTC): haulage-YYYYMMDD-HHMMSS.dump (database), haulage-YYYYMMDD-HHMMSS-files.tar.gz
+  # (attached photos and PDFs) and haulage-YYYYMMDD-HHMMSS.sha256 (their fingerprints). Keep them
+  # together. The backup is also listed in Settings → Backups.
   backup:
     image: postgres:18.7-alpine3.25
     profiles: ["tools"]
@@ -95,7 +99,63 @@ services:
         t=$$(date +%Y%m%d-%H%M%S) &&
         pg_dump -h db -U haulage -Fc -f "/backups/haulage-$$t.dump" haulage &&
         tar -czf "/backups/haulage-$$t-files.tar.gz" -C /files . &&
-        echo "Backup saved: backups/haulage-$$t.dump and backups/haulage-$$t-files.tar.gz"
+        (cd /backups && sha256sum "haulage-$$t.dump" "haulage-$$t-files.tar.gz" > "haulage-$$t.sha256") &&
+        (psql -q -h db -U haulage -d haulage -c "INSERT INTO backup_run (kind, ok, backup_name, database_bytes, files_bytes, details) VALUES ('backup', true, 'haulage-$$t', $$(stat -c %s /backups/haulage-$$t.dump), $$(stat -c %s /backups/haulage-$$t-files.tar.gz), '{}')" || true) &&
+        echo "Backup saved: backups/haulage-$$t.dump, backups/haulage-$$t-files.tar.gz and backups/haulage-$$t.sha256"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # docker compose run --rm restore-check  -> proves the newest backup (or $env:BACKUP) can be restored:
+  # restores it into a separate scratch database and folder, checks every stored file's fingerprint
+  # and every locked GST/HST return against the restored registers, and records the result in
+  # Settings → Backups. The live database and files are not changed.
+  restore-load:
+    image: postgres:18.7-alpine3.25
+    profiles: ["tools"]
+    environment:
+      PGPASSWORD: haulage-local-only
+      BACKUP: ${BACKUP:-}
+    volumes:
+      - ./backups:/backups:ro
+      - ./scripts/restore:/scripts:ro
+      - restorecheck:/restore
+    command: ["sh", "/scripts/restore-check.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  restore-check:
+    image: haulage-app:local
+    profiles: ["tools"]
+    command: ["npx", "tsx", "scripts/restore-verify.ts"]
+    environment:
+      RESTORE_DATABASE_URL: postgres://haulage:haulage-local-only@db:5432/haulage_restore_check
+      LIVE_DATABASE_URL: postgres://haulage:haulage-local-only@db:5432/haulage
+      FILES_DIR: /restore/files
+    volumes:
+      - restorecheck:/restore:ro
+    depends_on:
+      restore-load:
+        condition: service_completed_successfully
+
+  # Stop the app first: docker compose stop app
+  # $env:BACKUP="haulage-YYYYMMDD-HHMMSS"; $env:CONFIRM="RESTORE"; docker compose run --rm restore
+  # Takes a safety backup, restores into a new database and swaps it in. The previous database is
+  # kept (renamed haulage_before_restore_<time>) so the restore itself can be undone.
+  restore:
+    image: postgres:18.7-alpine3.25
+    profiles: ["tools"]
+    environment:
+      PGPASSWORD: haulage-local-only
+      BACKUP: ${BACKUP:-}
+      CONFIRM: ${CONFIRM:-}
+      RESTORE_REHEARSAL_DB: ${RESTORE_REHEARSAL_DB:-}
+    volumes:
+      - ./backups:/backups
+      - ./scripts/restore:/scripts:ro
+      - files:/files
+    command: ["sh", "/scripts/restore.sh"]
     depends_on:
       db:
         condition: service_healthy
@@ -115,3 +175,5 @@ services:
 volumes:
   pgdata:
   files:
+  # Scratch space for the restore check (safe to delete).
+  restorecheck:

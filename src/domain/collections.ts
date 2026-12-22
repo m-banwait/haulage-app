@@ -737,7 +737,7 @@ export async function collectionsOverview(ctx: Ctx, range: { start: string; end:
   const unapplied = await unappliedAsOf(ctx, today, {}, tx);
   const month = await tx.one<{ n: number; total: string }>(sql`
     SELECT count(*)::int AS n, coalesce(sum(amount_cents), 0)::text AS total FROM receipt
-    WHERE company_id = ${ctx.companyId} AND status = 'posted'
+    WHERE company_id = ${ctx.companyId} AND status = 'posted' AND origin = 'app'
       AND received_on BETWEEN ${range.start}::date AND ${range.end}::date`);
   return {
     open: open.reduce((s, i) => s + i.open, 0),

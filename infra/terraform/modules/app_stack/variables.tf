@@ -329,3 +329,12 @@ variable "create_github_oidc_provider" {
   type        = bool
   default     = false
 }
+
+# ---------------------------------------------------------------------------
+# Monitoring (C02, v1.0)
+# ---------------------------------------------------------------------------
+variable "ops_check_enabled" {
+  description = "Run the hourly app check (database, migrations, unresolved financial exceptions) and alarm when it stops."
+  type        = bool
+  default     = true
+}
