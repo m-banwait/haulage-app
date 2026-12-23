@@ -41,6 +41,7 @@ import {
   TotalsBlock,
 } from "@/components/invoice-parts";
 import { CollectionBadge } from "@/components/receipt-parts";
+import { Disclosure } from "@/components/disclosure";
 import { TicketPicker, type PickerRow } from "@/components/ticket-picker";
 import { Badge, Dash, Forbidden, Notice, PageHeader } from "@/components/ui";
 import type { Ctx } from "@/server/context";
@@ -667,8 +668,7 @@ function Delivery({ ctx, d }: { ctx: Ctx; d: InvoiceDetail }) {
           ))}
         </ul>
       )}
-      <details className="panel" open={d.deliveries.length === 0}>
-        <summary>Record a delivery</summary>
+      <Disclosure initiallyOpen={d.deliveries.length === 0} summary="Record a delivery">
         <div className="panel-body">
           <ActionForm
             action={recordDeliveryAction}
@@ -697,7 +697,7 @@ function Delivery({ ctx, d }: { ctx: Ctx; d: InvoiceDetail }) {
             </div>
           </ActionForm>
         </div>
-      </details>
+      </Disclosure>
     </section>
   );
 }
@@ -771,7 +771,7 @@ function PaidByTicket({ d, money }: { d: InvoiceDetail; money: InvoiceCollection
         <h2 id="paid-h">Paid by ticket</h2>
       </div>
       <div className="table-wrap">
-        <table>
+        <table className="dense">
           <thead>
             <tr>
               <th scope="col">Workslip · ticket</th>

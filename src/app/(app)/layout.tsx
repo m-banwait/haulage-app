@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Receipt,
   ReceiptText,
+  ScanLine,
   Settings,
   Truck,
   Users,
@@ -40,6 +41,20 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
           await db().one<{ n: number }>(
             sql`SELECT count(*)::int AS n FROM workslip WHERE company_id = ${ctx.companyId} AND status = 'in_review'`,
           )
+        ).n
+      : 0;
+
+  // v1.1: scans with drafts still to check, or that need splitting by hand.
+  const scanCount =
+    ctx && can(ctx, "workslip.enter")
+      ? (
+          await db().one<{ n: number }>(sql`
+            SELECT count(*)::int AS n FROM scan_submission s
+            WHERE s.company_id = ${ctx.companyId}
+              AND (s.status IN ('manual', 'failed')
+                OR (s.status = 'ready' AND EXISTS (
+                  SELECT 1 FROM scan_ticket t JOIN workslip w ON w.id = t.workslip_id
+                  WHERE t.submission_id = s.id AND t.status = 'draft_created' AND w.status IN ('draft', 'needs_correction'))))`)
         ).n
       : 0;
 
@@ -103,6 +118,14 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
               icon={<ClipboardList size={18} aria-hidden />}
               count={reviewCount}
             />
+            {can(ctx, "workslip.enter") ? (
+              <NavLink
+                href="/scans"
+                label="Scans"
+                icon={<ScanLine size={18} aria-hidden />}
+                count={scanCount}
+              />
+            ) : null}
             <NavLink href="/fleet" label="Fleet" icon={<Truck size={18} aria-hidden />} />
             <NavLink href="/customers" label="Customers" icon={<Contact size={18} aria-hidden />} />
           </nav>

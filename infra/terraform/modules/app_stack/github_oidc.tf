@@ -114,13 +114,13 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid       = "UpdateWebService"
     actions   = ["ecs:DescribeServices", "ecs:UpdateService"]
-    resources = [aws_ecs_service.web.id]
+    resources = [aws_ecs_service.web.id, aws_ecs_service.worker.id]
   }
 
   statement {
     sid       = "PassTaskRoles"
     actions   = ["iam:PassRole"]
-    resources = [aws_iam_role.task_execution.arn, aws_iam_role.task.arn]
+    resources = [aws_iam_role.task_execution.arn, aws_iam_role.worker_execution.arn, aws_iam_role.task.arn]
 
     condition {
       test     = "StringEquals"

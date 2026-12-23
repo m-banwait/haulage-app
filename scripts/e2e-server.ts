@@ -23,6 +23,8 @@ async function main() {
 
   const filesDir = path.resolve(".data", "e2e-files");
   rmSync(filesDir, { recursive: true, force: true });
+  const secretsDir = path.resolve(".data", "e2e-secrets");
+  rmSync(secretsDir, { recursive: true, force: true });
   process.env.DATABASE_URL = url;
   process.env.FILE_STORAGE_DIR = filesDir;
   const { ensureDemo } = await import("../src/demo/seed");
@@ -36,7 +38,13 @@ async function main() {
     ...process.env,
     DATABASE_URL: url,
     FILE_STORAGE_DIR: filesDir,
+    SECRETS_DIR: secretsDir,
+    APP_SECRETS_KEY: "",
+    // Test keys are never sent to Anthropic.
+    SCAN_KEY_CHECK: "off",
     BETTER_AUTH_URL: "http://localhost:3100",
+    // A test-only secret, so the browser tests do not depend on a .env.local file being present.
+    BETTER_AUTH_SECRET: process.env.BETTER_AUTH_SECRET ?? "e2e-only-secret-not-for-real-use-4b1d9e",
     SHOW_DEMO_LOGIN: "true",
     NODE_ENV: "production" as const,
   };
@@ -48,10 +56,25 @@ async function main() {
       stdio: "inherit",
     },
   );
-  const stop = () => child.kill();
+  // v1.1: the scan worker, with the test reader (answers come from the test PDFs themselves).
+  const worker = spawn(
+    process.execPath,
+    [path.resolve("node_modules/tsx/dist/cli.mjs"), "scripts/scan-worker.ts"],
+    {
+      env: { ...env, SCAN_READER: "fake", SCAN_POLL_MS: "500", SCAN_RETRY_SECONDS: "0,0" },
+      stdio: "inherit",
+    },
+  );
+  const stop = () => {
+    worker.kill();
+    child.kill();
+  };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  child.on("exit", (code) => process.exit(code ?? 0));
+  child.on("exit", (code) => {
+    worker.kill();
+    process.exit(code ?? 0);
+  });
 }
 
 main().catch((err) => {

@@ -401,6 +401,122 @@ These are pilot defaults from the workplan. All can be changed later.
 - `/api/ops/status` is off unless `OPS_TOKEN` (24 characters or more) is set. It answers 503 when
   something needs attention, so a plain uptime monitor can alert.
 
+## Scanning (v1.1)
+
+### Reading
+
+- **(your decision)** Tickets are read by Claude through Anthropic's API, not by Amazon Textract as
+  the workplan's section 8 suggested. Two independent readings are compared by the app's own code;
+  a third "validator" model was not added, because two blind readings compared in code catch the
+  same errors more cheaply and the comparison is testable. Section 8 of the workplan is unchanged.
+- **(your decision)** Each file is split into tickets by the reading itself: a PDF can hold many
+  tickets, and a page can hold more than one. Each ticket gets its own draft workslip, and its pages
+  are attached to that workslip as a PDF. The original file is always kept and linked.
+- Model: Claude Opus 5.5 (`claude-opus-5-5`), effort "medium" (`SCAN_EFFORT` changes it). Each
+  reading is one API call with a fixed JSON answer format, in which a ticket's fields are a list
+  of entries that name their field (a smaller format for Anthropic to compile). Up to 8 pages go in one call
+  (`SCAN_PAGES_PER_READ`).
+- Server-side refusal fallbacks are on. If Claude's safety checks decline a page, Anthropic retries
+  it on another Claude model in the same request. The model that answered is recorded on each
+  reading, and its own price is used for the cost estimate.
+- Values the two readings disagree on are left blank and flagged. A value only one reading found is
+  kept but flagged. A unit written only as "T" is never turned into tonnes or tons.
+- Trucks, customers, jobs, sites, drivers and units are matched to the company's own lists by code,
+  never created from text. Rates are never read from a ticket.
+- Reading again reads the whole file again. Drafts people have already changed are kept as they
+  are; only tickets not found before are added.
+- Images are converted before reading: HEIC to JPEG, and the long edge reduced to 2,400 pixels. The
+  converted copy is kept beside the original. Files up to 40 MB and 60 pages (changeable per company)
+  are accepted.
+
+### Queue and worker
+
+- **(your decision)** The queue is a table in PostgreSQL, not Amazon SQS. Jobs are claimed with
+  `SKIP LOCKED`, retried after 1 and then 5 minutes, and a job that fails 3 times is marked dead and
+  the scan is left to split by hand. A job left running for 30 minutes by a stopped worker goes back
+  to the queue. This keeps one database to back up and restore, and works the same on this computer
+  and in AWS.
+- The scan reader runs as its own process (`worker` in Docker Compose, its own ECS service in
+  AWS).
+
+### Each company's own API key (bring your own key)
+
+- **(your decision)** Each company's administrator enters the company's own Anthropic API key in
+  Settings → Scanning, and that company's scans are read, and billed, with it. There is no shared key
+  on the computer or in AWS. Only administrators (`company.configure`) can add, replace or remove it.
+- The key is encrypted (AES-256-GCM, bound to the company) before it is stored in the database. The
+  encryption key is outside the database: on this computer a key file in its own Docker volume
+  (`haulage_secrets`, created when the first API key is saved); in AWS `APP_SECRETS_KEY` in Secrets
+  Manager, set by hand once. So neither the database, its backups nor **Download company data** can
+  show a company's API key.
+- That encryption key is deliberately not in backups. Restored on the same computer, everything works
+  as before. Restored on another computer, Settings → Scanning says the key cannot be read there, new
+  scans are split by hand, and the administrator pastes the key again.
+- After it is saved, the key is never shown again, only its last 4 characters. The change history
+  records who added, replaced or removed it, with those 4 characters only. The web app uses the key
+  only once, to ask Anthropic whether it accepts it (looking up the model, which costs nothing); a key
+  Anthropic refuses is not saved. If Anthropic cannot be reached, the key is saved as "not checked".
+  Only the worker decrypts it, for the scan it is reading.
+- AI reading cannot be turned on without a key, and removing the key turns it off. If Anthropic
+  refuses the key while a scan is read, the scan is left to split by hand and Settings → Scanning
+  shows the key as refused until it is replaced.
+- Settings → Scanning and `npm run ops:check` report the worker as stopped when it has not checked
+  in for 2 minutes. The check only counts this as a problem while some company has AI reading on.
+
+### Privacy and cost
+
+- **(your decision)** AI reading is off until an Administrator ticks the approval on Settings →
+  Scanning. The database itself refuses AI reading without a recorded approval. The approval text
+  says what is sent, Anthropic's commercial terms (API data is not used for training) and the
+  fallback.
+- Costs are estimates in US dollars from each call's token counts and Anthropic's list prices. They
+  are not an invoice. A monthly limit stops new readings for the rest of the month; scans are then
+  split by hand. Readings already running finish.
+- Each reading and its answer are kept with the scan (the Readings panel on the scan page), so what
+  the reading suggested can always be compared with what people kept. Uploads, splits, readings and
+  attachments are in the change history.
+
+### Duplicates
+
+- **(your decision)** The same file (by SHA-256 fingerprint) uploaded again, or a file already
+  attached to a workslip, is caught before anything is stored. The upload asks first and names the
+  earlier scan and workslips. **Upload anyway** stores and reads it like any new scan, marked as
+  uploaded again on purpose (in the change history too). **Don't upload** stores nothing. Scans held
+  back as copies before this change keep their notice and can be read, split by hand or deleted.
+- A scanned ticket whose number matches a workslip already in the app is flagged, and its pages can
+  be attached to that workslip instead. Tickets on the same sheet are never flagged as duplicates of
+  each other.
+
+### Deleting scans
+
+- **(your decision)** People who enter workslips can delete a scan, after a confirmation. The scan,
+  its original and converted files and its ticket pages are removed for good.
+- A scan is kept while any workslip was made from it or has its pages attached, because those pages
+  are the workslip's tax evidence, which section 5 of the workplan says to keep (generally six
+  years). Such a scan can be closed instead. Workslips themselves are never deleted.
+- A scan being read cannot be deleted until the reading finishes.
+- The readings of a deleted scan stay, without what was read, so the month's estimated cost and its
+  limit still count them. The change history records the deletion with the file's name,
+  fingerprint and page count.
+- A later copy of the same file no longer points to the deleted scan. Uploading the file once more
+  still asks first if a copy is left.
+
+### Overview and compact tables
+
+- **(your decision)** Tables of tickets use compact 34 px rows: the workslip list, review queue,
+  invoice and bill ticket pickers, and the tickets on invoices and bills. This overrides the 48–52 px
+  row height in section 9 of the workplan, because long lists of tickets need to fit on one screen.
+  The workslip list now shows up to 1,000 tickets, with the status right after the workslip number
+  so it stays in view.
+- **(your decision)** The Overview leads with revenue for people who can see money, following
+  UI-PREVIEW.pdf: invoiced (with and without HST), receipts, open invoices and draft bills, each
+  with a 13-week bar sparkline. Clerks see the work counts as before.
+- The fleet split (own trucks against brokered) is a thin bar with a labelled list, not a donut.
+  Two segments in a ring are harder to compare than two lengths, and the list gives the exact
+  figures.
+- The invoice ticket picker has a filter box, and "select all shown" selects only the rows the
+  filter shows. Ticked rows hidden by the filter stay ticked.
+
 ## Design
 
 - **(your decision)** There is no "DTA page". The design follows section 9 of the workplan. The

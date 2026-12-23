@@ -15,8 +15,9 @@ ENV NODE_ENV=production
 ENV PORT=3000
 EXPOSE 3000
 
-# Run as the unprivileged "node" user; attachments are written to /data/files.
-RUN mkdir -p /data/files && chown -R node:node /data /app/.next
+# Run as the unprivileged "node" user; attachments are written to /data/files, and the key that
+# encrypts companies' API keys to /data/secrets.
+RUN mkdir -p /data/files /data/secrets && chmod 700 /data/secrets && chown -R node:node /data /app/.next
 USER node
 
 CMD ["npm", "start"]

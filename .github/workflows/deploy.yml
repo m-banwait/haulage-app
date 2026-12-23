@@ -151,6 +151,27 @@ jobs:
           wait-for-service-stability: true
           wait-for-minutes: 20
 
+      # v1.1: the scan worker runs the same image as the web service.
+      - name: Fetch current worker task definition
+        run: aws ecs describe-task-definition --task-definition "$PREFIX-worker" --query taskDefinition > worker-td.json
+
+      - name: Render worker task definition with the new image
+        id: render-worker
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: worker-td.json
+          container-name: worker
+          image: ${{ steps.image.outputs.image }}
+
+      - name: Update the scan worker and wait until stable
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render-worker.outputs.task-definition }}
+          cluster: haulage-${{ inputs.environment }}
+          service: haulage-${{ inputs.environment }}-worker
+          wait-for-service-stability: true
+          wait-for-minutes: 20
+
       - name: Check the running release (npm run ops:check)
         env:
           IMAGE: ${{ steps.image.outputs.image }}

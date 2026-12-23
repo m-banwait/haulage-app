@@ -1,4 +1,4 @@
-# Haulage app — v1.0
+# Haulage app — v1.1
 
 Office software for a haulage company: company and GST/HST setup, fleet, drivers, brokers, customers,
 manual workslips (tickets), review and approval, invoicing with HST, PDFs and credit notes, customer
@@ -12,7 +12,13 @@ customers, drivers, brokers, sites, jobs and rates, opening balances from your p
 launch checklist with sign-offs, a daily check after going live, restoring from a backup, rolling
 back to the previous version, and a full data export.
 
-Everything runs on this computer only. Nothing is sent to the internet.
+v1.1 adds scanned tickets: upload a PDF from the office scanner or take a photo, and each ticket in it
+becomes its own draft workslip with its pages attached. With AI reading turned on, Claude fills in
+the drafts for a person to check. The Overview now leads with revenue, and the ticket tables are
+compact so long lists fit on one screen.
+
+Everything runs on this computer. Nothing is sent to the internet, except scanned ticket images
+when you turn on AI reading yourself (see [Scanned tickets](#scanned-tickets)).
 
 ## What you need
 
@@ -84,6 +90,7 @@ Run these in PowerShell, inside the app folder.
 | Check the app's health, backups and open problems | `docker compose exec app npm run ops:check` |
 | Reset the demo company only | `docker compose run --rm reset-demo` |
 | See what the app is doing if something goes wrong | `docker compose logs app --tail 50` |
+| See what the scan reader is doing | `docker compose logs worker --tail 50` |
 
 **Reset the demo company** reloads Ridgeline Haulage (Demo) Ltd. with fresh sample data. It never
 touches any other company. The database itself refuses to delete a company that is not the demo.
@@ -128,7 +135,7 @@ is no longer in the app, although it is kept in a safety copy. Only do this if t
 1. Stop the app:
 
    ```powershell
-   docker compose stop app
+   docker compose stop app worker
    ```
 
 2. Restore, using the name of the backup you want (without `.dump`):
@@ -169,7 +176,7 @@ To undo a restore, restore the safety backup the same way, with
 If a new version misbehaves:
 
 ```powershell
-docker compose stop app
+docker compose stop app worker
 docker tag haulage-app:previous haulage-app:local
 docker compose up -d --no-build
 ```
@@ -313,6 +320,87 @@ Any driver can drive any of your own trucks on any day. A truck's driver is neve
 If the driver for a day changes after a ticket was saved, the reviewer is asked to edit the ticket
 and confirm who drove before approving it. A brokered truck's work always belongs to its broker,
 so these choices are only for your own trucks.
+
+## Scanned tickets
+
+Open **Scans** in the menu, then **Scan or upload tickets**.
+
+- **Take a photo** opens the camera on a phone or tablet. One ticket per photo works best, flat and
+  in good light. You can rotate or retake it before uploading.
+- **Choose files** takes PDFs from the office scanner, and photos. A PDF can hold many tickets, and
+  a page can hold more than one.
+
+Choose **Upload**. Each ticket becomes its own **draft** workslip. Its pages are attached to it as a
+PDF you can open from the workslip. The whole original file is kept too: **Open the original** on
+the scan, or **Original file** beside the draft.
+
+If you choose a file that was uploaded before (the very same file), the upload stops and asks first.
+It names the earlier scan, with a link to open it. Choose **Upload anyway** to store and read it
+again, or **Don't upload** to leave it out. Nothing is stored until you choose.
+
+### Without AI reading (how it starts)
+
+AI reading is off until an administrator turns it on. Until then, split each scan yourself:
+
+1. Open the scan from **Scans**.
+2. Under **Split by hand**, choose **One ticket per page**, or **By the pages I list**. For example,
+   `1, 2, 2, 3` makes four tickets, and page 2 holds two of them. For a photo, enter how many
+   tickets it shows.
+3. Choose **Make drafts**. The first draft opens beside its image.
+4. Type in the ticket and choose **Save draft**. The next ticket from the same scan opens straight away.
+
+### Turn on AI reading
+
+Each company uses its **own** Anthropic API key, and Anthropic bills that company's account. Only a
+company administrator can add, see or remove it. Keep the key private, like a password: anyone with
+it can run up charges on the account.
+
+1. Sign in at **console.anthropic.com** (a Claude Console account, separate from claude.ai). Set up
+   billing, then open **API keys** and choose **Create key**. Copy the key. It starts with `sk-ant-`.
+2. In the app, sign in as the company's administrator and open **Settings → Scanning**.
+3. Under **Anthropic API key**, paste the key and choose **Save key**. The app asks Anthropic whether
+   it accepts the key (this costs nothing), then stores it encrypted. After that the page shows only
+   its last 4 characters, for example `sk-ant-…AbCd`.
+4. Under **AI reading**, read **Before turning it on**: it explains what is sent to Anthropic and how
+   it is handled. If you agree, tick the approval, tick **Read new scans with AI**, and set a
+   **Monthly limit (US dollars)**. Choose **Save**.
+5. The box under **AI reading** should now say that new scans will be read. If it says the scan
+   worker is not running, run `docker compose up -d` and wait a minute.
+
+How the reading works:
+
+- Claude (model Claude Opus 5.5) reads each scan **twice, independently**. The app compares the two
+  readings. A value the two disagree on is left blank and flagged for a person.
+- Trucks, customers, jobs and units are matched to your own lists by the app, never guessed. A unit
+  written only as "T" is left for a person, because it could mean tonnes or tons.
+- If Claude's safety checks decline a page, Anthropic retries it on another Claude model in the same
+  request (a "server-side fallback"). The reading records which model answered.
+- Nothing is approved by the reading. A person checks every draft against its image.
+- If a reading fails, it is tried 3 times, then the scan is left for you to split by hand. Nothing is
+  lost.
+- **Reports → Scanning** shows how many pages and tickets were read, how many suggested values
+  people kept, and the estimated cost in US dollars. When the monthly limit is reached, new scans
+  are split by hand until the next month.
+
+To turn AI reading off, untick **Read new scans with AI** in **Settings → Scanning**. To change the
+key, paste the new one and choose **Replace key**. To remove it, choose **Remove key**: AI reading is
+turned off with it.
+
+The key is not in backups or in **Download company data**. If you restore a backup on another
+computer, **Settings → Scanning** says the key cannot be read there: paste it again and choose
+**Replace key**.
+
+### Delete a scan
+
+1. Open the scan from **Scans**.
+2. Under **Delete this scan**, choose **Delete scan**, then **OK** to confirm.
+
+The scan and its file are removed for good. What it cost to read stays in the month's total, and the
+change history records who deleted it.
+
+A scan can't be deleted once a workslip was made from it or has its pages attached: those pages are
+the workslip's evidence. The page says which workslips. Choose **Close** under **More** instead. A
+scan that is being read can be deleted once the reading finishes.
 
 ## Invoices
 
@@ -622,14 +710,16 @@ screen or in the download.
 
 ## Where the data is
 
-Docker keeps the data in two storage areas, called volumes, on this computer:
+Docker keeps the data in storage areas, called volumes, on this computer:
 
 - `haulage_pgdata` holds the database;
-- `haulage_files` holds attached photos and PDFs, and company logos.
+- `haulage_files` holds attached photos and PDFs, scanned tickets, and company logos;
+- `haulage_secrets` holds the key that encrypts each company's Anthropic API key. It is not in
+  backups, on purpose.
 
-Both survive stopping, restarting and rebooting the computer.
+They survive stopping, restarting and rebooting the computer.
 
-> **Warning: deletes everything.** `docker compose down -v` deletes both volumes. That removes
+> **Warning: deletes everything.** `docker compose down -v` deletes all of them. That removes
 > **every company, including your real one**, and all attachments. There is no undo. Never run it
 > unless you have a backup and really mean to start from nothing.
 
@@ -647,6 +737,7 @@ docker compose up -d db
 npm run db:migrate
 npm run db:seed-demo
 npm run dev            # http://localhost:3000
+npm run worker         # scan reader, in a second window (reads with each company's own API key)
 ```
 
 Checks:
@@ -664,7 +755,7 @@ npm run e2e            # browser tests on port 3100 (uses the haulage_e2e databa
 The tests use only made-up data. Screenshots at 1440, 1024, 768 and 390 px in both themes are written
 to `test-results/screenshots`.
 
-Monitoring: `npm run ops:check` prints the database, migration, backup and open-exception status
+Monitoring: `npm run ops:check` prints the database, migration, backup, scan worker and open-exception status
 and exits with code 1 if something needs attention. `GET /api/ops/status` returns the same as JSON
 when the `OPS_TOKEN` setting (24 characters or more) is set and sent as a Bearer token. It answers
 404 when the setting is not set.
@@ -675,6 +766,6 @@ monthly cost assumptions).
 
 </details>
 
-See [STATUS.md](STATUS.md) for what v0.1 to v1.0 cover, [LAUNCH-READINESS.md](LAUNCH-READINESS.md)
+See [STATUS.md](STATUS.md) for what v0.1 to v1.1 cover, [LAUNCH-READINESS.md](LAUNCH-READINESS.md)
 for what is checked and what still needs people, and [ASSUMPTIONS.md](ASSUMPTIONS.md) for the
 decisions made along the way.

@@ -5,11 +5,12 @@
 #   Stop (keeps your data):      docker compose stop
 #   Back up (database + files):  docker compose run --rm backup
 #   Prove a backup restores:     docker compose run --rm restore-check
-#   Restore (see README first):  docker compose stop app, then
+#   Restore (see README first):  docker compose stop app worker, then
 #                                $env:BACKUP="haulage-..."; $env:CONFIRM="RESTORE"; docker compose run --rm restore
 #   Reset ONLY the demo company: docker compose run --rm reset-demo
 #
 # Data lives in the Docker volumes "haulage_pgdata" (database) and "haulage_files" (attachments).
+# "haulage_secrets" holds the key that encrypts companies' Anthropic API keys; it is not in backups.
 # They survive stops, restarts and reboots. `docker compose down -v` deletes them (all companies!).
 
 name: haulage
@@ -45,6 +46,8 @@ services:
       BETTER_AUTH_SECRET: local-docker-secret-not-for-production-7f3c9a
       BETTER_AUTH_URL: http://localhost:3000
       FILE_STORAGE_DIR: /data/files
+      # Holds the key that encrypts each company's Anthropic API key (created on first use).
+      SECRETS_DIR: /data/secrets
       MAX_UPLOAD_MB: "15"
       # Shows the demo sign-in on the sign-in page. Remove this line once you only use your real company.
       SHOW_DEMO_LOGIN: "true"
@@ -63,6 +66,7 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - files:/data/files
+      - secrets:/data/secrets
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -78,6 +82,21 @@ services:
       timeout: 5s
       retries: 6
       start_period: 20s
+    restart: unless-stopped
+
+  # v1.1: reads uploaded ticket scans in the background, each company's with that company's own
+  # Anthropic API key (entered by its administrator in Settings → Scanning). A company without a key
+  # has its scans split into tickets by hand.
+  worker:
+    image: haulage-app:local
+    command: ["npm", "run", "worker"]
+    environment: *app-env
+    volumes:
+      - files:/data/files
+      - secrets:/data/secrets
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # docker compose run --rm backup  -> writes three files to the backups folder, named with the date
@@ -139,7 +158,7 @@ services:
       restore-load:
         condition: service_completed_successfully
 
-  # Stop the app first: docker compose stop app
+  # Stop the app first: docker compose stop app worker
   # $env:BACKUP="haulage-YYYYMMDD-HHMMSS"; $env:CONFIRM="RESTORE"; docker compose run --rm restore
   # Takes a safety backup, restores into a new database and swaps it in. The previous database is
   # kept (renamed haulage_before_restore_<time>) so the restore itself can be undone.
@@ -175,5 +194,8 @@ services:
 volumes:
   pgdata:
   files:
+  # The key that encrypts companies' API keys. Not in backups: after restoring on another computer,
+  # each administrator enters the company's API key again.
+  secrets:
   # Scratch space for the restore check (safe to delete).
   restorecheck:

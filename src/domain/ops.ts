@@ -35,6 +35,8 @@ export interface OpsStatus {
     restore_check_fresh: boolean | null;
     last_failure_at: string | null;
   };
+  /** v1.1: the scan worker. Counts only. */
+  scanning: { ai_companies: number; worker_running: boolean; jobs_waiting_long: number };
   financial_exceptions: number;
   companies: OpsCompany[];
 }
@@ -86,6 +88,7 @@ export async function opsStatus(
       restore_check_fresh: null,
       last_failure_at: null,
     },
+    scanning: { ai_companies: 0, worker_running: false, jobs_waiting_long: 0 },
     financial_exceptions: 0,
     companies: [],
   };
@@ -123,6 +126,23 @@ export async function opsStatus(
       problems.push("The most recent backup or restore check failed.");
     }
   }
+
+  // v1.1: when any company reads scans with AI, the worker must be running and jobs must move.
+  const scan = await tx.one<{ ai_companies: number; seen_age: number | null; waiting: number }>(sql`
+    SELECT
+      (SELECT count(*)::int FROM scan_settings WHERE ai_enabled) AS ai_companies,
+      (SELECT extract(epoch FROM ${now.toISOString()}::timestamptz - max(last_seen_at))::int
+         FROM scan_worker WHERE reader <> 'none') AS seen_age,
+      (SELECT count(*)::int FROM scan_job
+         WHERE status IN ('queued', 'retry') AND run_after < ${now.toISOString()}::timestamptz - interval '30 minutes') AS waiting`);
+  status.scanning = {
+    ai_companies: scan.ai_companies,
+    worker_running: scan.seen_age !== null && scan.seen_age < 120,
+    jobs_waiting_long: scan.waiting,
+  };
+  if (scan.ai_companies > 0 && !status.scanning.worker_running)
+    problems.push("AI reading of scans is on, but the scan worker is not running or cannot read.");
+  if (scan.waiting > 0) problems.push(`${scan.waiting} scan(s) have waited more than 30 minutes to be read.`);
 
   const companies = await tx.many<{ id: string; name: string; timezone: string; live: boolean }>(sql`
     SELECT c.id, coalesce(c.trade_name, c.legal_name) AS name, c.timezone, coalesce(l.status = 'live', false) AS live

@@ -191,11 +191,10 @@ export async function postOpeningAction(fd: FormData): Promise<ActionResult> {
 
 export async function verifyOpeningAction(fd: FormData): Promise<ActionResult> {
   return act(async (ctx) => {
-    const r = await verifyOpeningBatch(ctx, String(fd.get("id") ?? ""), { note: fd.get("note") });
-    return {
-      ok: true,
-      message: `Marked checked. ${r.released} ticket${r.released === 1 ? "'s" : "s'"} pay can now go on bills.`,
-    };
+    const id = String(fd.get("id") ?? "");
+    const r = await verifyOpeningBatch(ctx, id, { note: fd.get("note") });
+    // The form is replaced by "Checked by …" once the batch is checked, so the page shows the result.
+    return { ok: true, redirectTo: `/settings/launch/opening?batch=${id}&released=${r.released}` };
   });
 }
 

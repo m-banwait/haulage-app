@@ -9,6 +9,7 @@ locals {
     aws_db_instance.this.master_user_secret[0].secret_arn,
     aws_secretsmanager_secret.auth.arn,
     aws_secretsmanager_secret.cognito_client.arn,
+    aws_secretsmanager_secret.app_secrets_key.arn,
   ]
 }
 

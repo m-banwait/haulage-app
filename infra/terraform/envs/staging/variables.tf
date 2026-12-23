@@ -70,6 +70,12 @@ variable "create_github_oidc_provider" {
   default     = true
 }
 
+variable "worker_desired_count" {
+  description = "Scan worker tasks (v1.1). Keep 0 until AI reading is approved. Each company reads with its own API key, entered in Settings -> Scanning. Scans can still be split by hand."
+  type        = number
+  default     = 0
+}
+
 variable "web_desired_count" {
   description = "Number of web tasks. Use 0 for the very first apply (before the image is pushed and migrations have run)."
   type        = number

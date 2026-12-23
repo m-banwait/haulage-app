@@ -64,7 +64,8 @@ export async function seedCompanyDefaults(
     INSERT INTO document_sequence (company_id, kind, prefix, next_value, pad)
     VALUES (${companyId}, 'workslip', 'WS-', 1001, 4), (${companyId}, 'invoice', 'INV-', 1001, 4),
            (${companyId}, 'credit_note', 'CN-', 1001, 4), (${companyId}, 'receipt', 'RC-', 1001, 4),
-           (${companyId}, 'driver_bill', 'DB-', 1001, 4), (${companyId}, 'broker_bill', 'BB-', 1001, 4)`);
+           (${companyId}, 'driver_bill', 'DB-', 1001, 4), (${companyId}, 'broker_bill', 'BB-', 1001, 4),
+           (${companyId}, 'scan', 'SC-', 1001, 4)`);
   await tx.exec(sql`INSERT INTO billing_settings (company_id, updated_by) VALUES (${companyId}, ${userId})`);
   await tx.exec(sql`
     INSERT INTO payment_method (company_id, name, sort_order)

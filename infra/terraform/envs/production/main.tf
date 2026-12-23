@@ -64,11 +64,14 @@ module "app" {
   alb_deletion_protection = true
 
   # Web: 2 tasks (var.web_desired_count, one per AZ), 0.5 vCPU / 1 GB each.
-  web_desired_count  = var.web_desired_count
-  web_cpu            = 512
-  web_memory         = 1024
-  container_insights = true
-  log_retention_days = 365
+  web_desired_count = var.web_desired_count
+
+  # v1.1 scan worker: 0 tasks until AI reading is approved (infra/README.md).
+  worker_desired_count = var.worker_desired_count
+  web_cpu              = 512
+  web_memory           = 1024
+  container_insights   = true
+  log_retention_days   = 365
 
   # Database: Multi-AZ standby. db.t4g.small max_connections is ~200:
   # 2 tasks x 10 (x2 during a rolling deploy) + migration + admin stays well below.

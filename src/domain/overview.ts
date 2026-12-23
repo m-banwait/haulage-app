@@ -52,7 +52,7 @@ export async function weeklyMoney(ctx: Ctx, cutoff: string, weeks = 13, tx: Db =
 
 export interface CutoffBalances {
   open: { invoices: number; amount: number; overdue: number } | null;
-  draftBills: { bills: number; gross: number } | null;
+  draftBills: { bills: number; gross: number; drivers: number; brokers: number } | null;
 }
 
 export async function cutoffBalances(ctx: Ctx, cutoff: string, tx: Db = db()): Promise<CutoffBalances> {
@@ -63,8 +63,10 @@ export async function cutoffBalances(ctx: Ctx, cutoff: string, tx: Db = db()): P
   const [open, drafts] = await Promise.all([
     seesMoney ? openInvoicesAsOf(ctx, cutoff, {}, tx) : Promise.resolve(null),
     canSeeBills(ctx)
-      ? tx.one<{ bills: number; gross: string }>(sql`
-          SELECT count(DISTINCT b.id)::int AS bills, coalesce(sum(l.gross_cents), 0)::text AS gross
+      ? tx.one<{ bills: number; gross: string; drivers: number; brokers: number }>(sql`
+          SELECT count(DISTINCT b.id)::int AS bills, coalesce(sum(l.gross_cents), 0)::text AS gross,
+            count(DISTINCT b.payee_key) FILTER (WHERE b.payee_type = 'driver')::int AS drivers,
+            count(DISTINCT b.payee_key) FILTER (WHERE b.payee_type = 'broker')::int AS brokers
           FROM bill b LEFT JOIN bill_line l ON l.bill_id = b.id AND l.status = 'active'
           WHERE b.company_id = ${ctx.companyId} AND b.status <> 'cancelled'
             AND (b.created_at AT TIME ZONE ${ctx.timezone})::date <= ${cutoff}::date
@@ -79,7 +81,14 @@ export async function cutoffBalances(ctx: Ctx, cutoff: string, tx: Db = db()): P
           overdue: open.filter((i) => i.days_overdue > 0).reduce((s, i) => s + i.open, 0),
         }
       : null,
-    draftBills: drafts ? { bills: drafts.bills, gross: centsOf(drafts.gross) } : null,
+    draftBills: drafts
+      ? {
+          bills: drafts.bills,
+          gross: centsOf(drafts.gross),
+          drivers: drafts.drivers,
+          brokers: drafts.brokers,
+        }
+      : null,
   };
 }
 

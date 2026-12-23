@@ -51,6 +51,15 @@ output "auth_secret_arn" {
   value       = aws_secretsmanager_secret.auth.arn
 }
 
+output "app_secrets_key_arn" {
+  description = "v1.1: encrypts companies' API keys (web app and scan worker). Set its value once after the first apply and never change it (see infra/README.md)."
+  value       = aws_secretsmanager_secret.app_secrets_key.arn
+}
+
+output "worker_service_name" {
+  value = aws_ecs_service.worker.name
+}
+
 output "evidence_bucket_name" {
   value = aws_s3_bucket.evidence.bucket
 }

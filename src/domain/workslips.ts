@@ -450,6 +450,82 @@ export async function createWorkslip(
   );
 }
 
+/**
+ * S02 · A draft made from a scanned ticket. It is only ever a draft: people check it against the
+ * image, submit it and approve it as usual. Each value goes through the same checks as the form;
+ * a value that fails is left empty and returned, so the person checking sees what was dropped.
+ */
+export async function createScannedDraft(
+  tx: Db,
+  ctx: Ctx,
+  input: {
+    entry: EntryInput;
+    groupId: string | null;
+    fileId: string | null;
+    changeNote: string;
+    details: Record<string, unknown>;
+  },
+): Promise<{ id: string; number: string; dropped: Array<{ field: string; message: string }> }> {
+  requirePermission(ctx, "workslip.enter");
+  const entry: Record<string, unknown> = { ...input.entry, change_note: input.changeNote.slice(0, 300) };
+  const dropped: Array<{ field: string; message: string }> = [];
+  let built: { values: RevisionValues } | null = null;
+  for (let i = 0; i < 8 && !built; i++) {
+    try {
+      built = await buildRevision(tx, ctx, parseInput(entrySchema, entry));
+    } catch (err) {
+      if (!(err instanceof AppError) || err.code !== "validation" || !err.fieldErrors) throw err;
+      const keys = Object.keys(err.fieldErrors).filter((k) => k !== "source" && k !== "change_note");
+      // An error about a value the reading did not fill (a missing unit) is cleared by leaving out
+      // the value that asks for it: the billing basis first, so the quantity read stays visible.
+      const RELATED: Record<string, string[]> = {
+        unit_id: ["billing_basis", "quantity"],
+        driver_id: ["truck_id"],
+        assignment_id: ["truck_id"],
+        end_date: ["end_time"],
+        job_id: ["customer_id"],
+      };
+      const has = (k: string) => entry[k] !== undefined && entry[k] !== null;
+      const present = new Map<string, string>();
+      for (const k of keys) {
+        const target = has(k) ? k : (RELATED[k] ?? []).find(has);
+        if (target && !present.has(target)) present.set(target, err.fieldErrors[k]!);
+      }
+      if (present.size === 0) throw err;
+      for (const [k, message] of present) {
+        dropped.push({ field: k, message });
+        delete entry[k];
+        if (k === "truck_id")
+          for (const x of ["driver_id", "assignment_id", "paper_driver_name"]) delete entry[x];
+        if (["start_time", "end_time", "end_date", "break_minutes"].includes(k))
+          for (const x of ["start_time", "end_time", "end_date", "break_minutes"]) delete entry[x];
+      }
+    }
+  }
+  if (!built) throw validation("The scanned values could not be used.");
+  const number = await nextNumber(tx, ctx.companyId);
+  const ws = await tx.one<{ id: string }>(sql`
+    INSERT INTO workslip (company_id, number, status, source_group_id, created_by, updated_by)
+    VALUES (${ctx.companyId}, ${number}, 'draft', ${input.groupId}, ${ctx.userId}, ${ctx.userId})
+    RETURNING id`);
+  await insertRevision(tx, ctx, ws.id, 1, built.values);
+  await logEvent(tx, ctx, ws.id, "created", {
+    revisionNo: 1,
+    details: {
+      number,
+      ...input.details,
+      ...(dropped.length ? { dropped: dropped.map((d) => d.field) } : {}),
+    },
+  });
+  if (input.fileId) {
+    await tx.exec(sql`
+      INSERT INTO workslip_attachment (company_id, workslip_id, file_id, attached_by)
+      VALUES (${ctx.companyId}, ${ws.id}, ${input.fileId}, ${ctx.userId})`);
+    await logEvent(tx, ctx, ws.id, "attached", { details: { ...input.details } });
+  }
+  return { id: ws.id, number, dropped };
+}
+
 interface LockedWorkslip {
   id: string;
   number: string;
@@ -1061,6 +1137,33 @@ export async function attachEvidence(ctx: Ctx, id: string, file: File | null) {
   });
 }
 
+/**
+ * v1.1 · Attach a file the company already holds (the pages of a scanned ticket) to a workslip,
+ * for example when a scan turns out to be a photo of a ticket that was typed in by hand.
+ */
+export async function attachStoredFileInTx(
+  tx: Db,
+  ctx: Ctx,
+  workslipId: string,
+  fileId: string,
+  details: Record<string, unknown>,
+): Promise<{ number: string; already: boolean }> {
+  requirePermission(ctx, "workslip.enter");
+  const ws = await lockWorkslip(tx, ctx, workslipId);
+  if (ws.status === "rejected") throw validation(`${ws.number} is rejected and cannot take new attachments.`);
+  const file = await tx.maybeOne<{ id: string }>(sql`
+    SELECT id FROM stored_file WHERE id = ${fileId} AND company_id = ${ctx.companyId}`);
+  if (!file) throw notFound("File");
+  const existing = await tx.maybeOne<{ id: string }>(sql`
+    SELECT id FROM workslip_attachment WHERE workslip_id = ${ws.id} AND file_id = ${fileId} AND removed_at IS NULL`);
+  if (existing) return { number: ws.number, already: true };
+  await tx.exec(sql`
+    INSERT INTO workslip_attachment (company_id, workslip_id, file_id, attached_by)
+    VALUES (${ctx.companyId}, ${ws.id}, ${fileId}, ${ctx.userId})`);
+  await logEvent(tx, ctx, ws.id, "attached", { details });
+  return { number: ws.number, already: false };
+}
+
 export async function removeAttachment(
   ctx: Ctx,
   workslipId: string,
@@ -1203,6 +1306,7 @@ export interface WorkslipDetail {
   revision: number;
   current_revision_no: number;
   source_group_id: string | null;
+  scan_ticket_id: string | null;
   created_by: string;
   created_by_name: string;
   created_at: string;
@@ -1246,7 +1350,7 @@ export async function getWorkslip(ctx: Ctx, id: string, tx: Db = db()): Promise<
   const ws = await tx.maybeOne<
     Omit<WorkslipDetail, "current" | "revisions" | "events" | "attachments" | "approval" | "sameSheet">
   >(sql`
-    SELECT w.id, w.number, w.status, w.revision, w.current_revision_no, w.source_group_id, w.created_by,
+    SELECT w.id, w.number, w.status, w.revision, w.current_revision_no, w.source_group_id, w.scan_ticket_id, w.created_by,
            u.name AS created_by_name, w.created_at, w.submitted_at
     FROM workslip w JOIN auth_user u ON u.id = w.created_by
     WHERE w.id = ${id} AND w.company_id = ${ctx.companyId}`);

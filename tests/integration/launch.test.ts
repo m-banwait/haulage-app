@@ -419,7 +419,7 @@ describe("L02 opening balances", async () => {
     expect(weeks.reduce((s, w) => s + w.received, 0)).toBe(90400);
     const balances = await cutoffBalances(ctx, today);
     expect(balances.open!.invoices).toBe(2);
-    expect(balances.draftBills).toEqual({ bills: 1, gross: 48000 });
+    expect(balances.draftBills).toEqual({ bills: 1, gross: 48000, drivers: 1, brokers: 0 });
   });
 
   it("balances every daily figure both ways", async () => {
@@ -588,6 +588,9 @@ describe("L04 export rights and the company data export", async () => {
   });
 
   it("exports every company table with a manifest that matches the files", async () => {
+    // v1.1: a company API key never leaves the app, not even encrypted.
+    const { saveApiKey } = await import("@/domain/apiKeys");
+    await saveApiKey(ctx, { api_key: "sk-ant-api03-invented-export-test-key-0000" });
     const out = await companyDataExport(ctx);
     const files = unzip(out.data);
     const manifest = JSON.parse(files.find((x) => x.name === "manifest.json")!.data.toString("utf8")) as {
@@ -596,7 +599,8 @@ describe("L04 export rights and the company data export", async () => {
     const names = files.map((x) => x.name);
     expect(names).toContain("tables/customer.csv");
     expect(names).toContain("tables/truck.csv");
-    expect(names.some((n) => /request_log|session/.test(n))).toBe(false);
+    expect(names.some((n) => /request_log|session|company_secret/.test(n))).toBe(false);
+    expect(files.some((x) => x.data.toString("utf8").includes("invented-export-test-key"))).toBe(false);
     const { createHash } = await import("node:crypto");
     for (const m of manifest.files) {
       const body = files.find((x) => x.name === m.file)!.data;
